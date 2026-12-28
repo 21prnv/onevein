@@ -536,8 +536,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
     UIKey *key = presses.anyObject.key;
-    if (key && (key.keyCode == UIKeyboardHIDUsageKeyboardEscape || key.keyCode == UIKeyboardHIDUsageKeyboardTab ||
-                key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter)) {
+    // In a field, Enter comes through `textFieldShouldReturn:`. Here it would overtake letters that were
+    // typed before it.
+    BOOL enter = key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter && !_input.isFirstResponder;
+    if (key && (key.keyCode == UIKeyboardHIDUsageKeyboardEscape || key.keyCode == UIKeyboardHIDUsageKeyboardTab || enter)) {
         int code = key.keyCode == UIKeyboardHIDUsageKeyboardEscape ? UI_KEY_ESCAPE :
             key.keyCode == UIKeyboardHIDUsageKeyboardTab ? UI_KEY_TAB : UI_KEY_ENTER;
         [self send:Key mods:key.modifierFlags & UIKeyModifierShift ? 2 : 0 a:code b:0 text:nil];

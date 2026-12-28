@@ -16,6 +16,15 @@ pub fn Message.text(m: Message, i: u64) -> str {
     text.clone()
 }
 
+/// Part `i` as it came.
+pub fn Message.part(m: Message, i: u64) -> Vec<u8> { if i < m.parts.len() { m.parts[i].clone() } else { [] } }
+
+/// Part `i` as a number. It is 0 if it is not one.
+pub fn Message.number(m: Message, i: u64) -> u32 {
+    let n = std.num.parse_u64(m.text(i)) catch { _ => return 0 }
+    if n > 0xffff_ffff { 0 } else { n.to_u32() }
+}
+
 pub fn Message.pack(m: Message) -> Vec<u8> {
     let out: Vec<u8> = []
     put(mut out, m.parts.len())
@@ -36,10 +45,10 @@ pub fn unpack(bytes: [u8]) -> Vec<Message> {
         for _ in 0..count {
             let .Some(size) = take(bytes, mut at) else { return out }
             if size > bytes.len() - at { return out }
-            let part: Vec<u8> = []
-            for i in at..at + size { part.push(bytes[i]) }
+            let part = std.bytes.Bytes.with_capacity(size)
+            part.push_bytes(bytes[at..at + size])
             at += size
-            m.parts.push(move part)
+            m.parts.push(std.bytes.Bytes.into_vec(move part))
         }
         out.push(move m)
     }

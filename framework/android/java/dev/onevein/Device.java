@@ -4,15 +4,25 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.net.ConnectivityManager;
 import android.os.Build;
+import android.util.Log;
 import android.view.WindowInsetsController;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
+import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.bloodlang.ui.BloodView;
 
 /**
@@ -77,8 +87,73 @@ final class Device {
             case "look": show(text(parts, 1).equals("light")); break;
             case "keep": store().edit().putString(text(parts, 1), '"' + text(parts, 2) + '"').apply(); break;
             case "forget": store().edit().remove(text(parts, 1)).apply(); break;
+            case "ask": ask(parts); break;
+            case "stop": stop(text(parts, 1)); break;
             default: break;
         }
+    }
+
+    /** How long a server may stay silent, in milliseconds. The other platforms use the same time. */
+    private static final int PATIENCE = 30_000;
+
+    /** The requests that still run, by their number. */
+    private static final Map<String, HttpURLConnection> asked = new ConcurrentHashMap<>();
+    private static final ExecutorService workers = Executors.newCachedThreadPool();
+
+    /** Sends a request. Its parts are its number, method, address and body, then names and values of headers. */
+    private static void ask(List<byte[]> parts) {
+        String n = text(parts, 1);
+        String url = text(parts, 3);
+        HttpURLConnection line;
+        try {
+            line = (HttpURLConnection) new URL(url).openConnection();
+            line.setRequestMethod(text(parts, 2));
+        } catch (IOException | ClassCastException e) {
+            Log.w("OneVein", url + " is not a web address", e);
+            tell("answer", n, "0", "", "");
+            return;
+        }
+        line.setConnectTimeout(PATIENCE);
+        line.setReadTimeout(PATIENCE);
+        line.setUseCaches(false);
+        for (int i = 5; i + 1 < parts.size(); i += 2) line.setRequestProperty(text(parts, i), text(parts, i + 1));
+        asked.put(n, line);
+        workers.execute(() -> {
+            byte[] answer;
+            try {
+                byte[] body = parts.get(4);
+                if (body.length > 0 && !text(parts, 2).equals("GET")) {
+                    line.setDoOutput(true);
+                    line.setFixedLengthStreamingMode(body.length);
+                    line.getOutputStream().write(body);
+                }
+                int status = line.getResponseCode();
+                InputStream in = status < 400 ? line.getInputStream() : line.getErrorStream();
+                answer = pack("answer", n, String.valueOf(status), "", in == null ? new byte[0] : all(in));
+            } catch (IOException | RuntimeException e) {
+                if (asked.containsKey(n)) Log.w("OneVein", "No answer from " + line.getURL().getHost(), e);
+                answer = pack("answer", n, "0", e instanceof SocketTimeoutException ? "slow" : online() ? "" : "offline", "");
+            }
+            line.disconnect();
+            if (asked.remove(n) != null) send(answer);
+        });
+    }
+
+    private static void stop(String n) {
+        HttpURLConnection line = asked.remove(n);
+        if (line != null) workers.execute(line::disconnect);
+    }
+
+    private static boolean online() {
+        return activity.getSystemService(ConnectivityManager.class).getActiveNetwork() != null;
+    }
+
+    private static byte[] all(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] some = new byte[16384];
+        for (int n = in.read(some); n >= 0; n = in.read(some)) out.write(some, 0, n);
+        in.close();
+        return out.toByteArray();
     }
 
     /** Dark icons in the bars of the phone when the app is light. */
@@ -91,7 +166,11 @@ final class Device {
 
     /** Sends a message to the app. Any thread may call it. */
     private static void tell(Object... parts) {
-        if (view != null) view.postEvent(0, pack(parts));
+        send(pack(parts));
+    }
+
+    private static void send(byte[] message) {
+        if (view != null) view.postEvent(0, message);
     }
 
     private static String text(List<byte[]> parts, int i) {

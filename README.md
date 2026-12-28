@@ -133,6 +133,35 @@ let name = env.saved("name") ?? ""  // read it back in State.new, the next time 
 This is for settings and short lists, because all of it is read when the app starts. It is not a place for
 passwords. What the user picked in `s.env.look` is saved by itself.
 
+## The internet
+
+`s.env.get` asks a server for something, under a name you choose, and the app goes on while it waits:
+
+```blood
+s.env.get("pets", "https://example.com/pets")
+```
+
+When the answer is there, `on` gets an event, and reads it as JSON or as text:
+
+```blood
+.Vein(e) => {
+    s.env.on(e)
+    if e.answers("pets") { s.pets = s.env.json<Vec<Pet>>("pets") ?? [] }
+}
+```
+
+`Pet` needs `@derive(std.Json)` and only the parts your app uses. While drawing, `s.env.load("pets")` is
+`Idle`, `Waiting`, `Done` or `Failed`, and `s.env.trouble("pets")` says what went wrong in a sentence you can show.
+
+- `s.env.ask("save", vein.Ask { url, method: "POST", headers: [("Authorization", token)], body })` sends anything else.
+- `vein.encoded(words)` makes any text fit in an address.
+- Asking again under the same name drops the older request. `s.env.cancel("pets")` drops it too.
+- In a test, `s.env.pretend("pets", 200, "[]")` answers for the server.
+
+A server that stays silent for 30 seconds counts as failed. OneVein keeps no cookies. Phones only allow
+`https` unless you change the files in `platforms/`, and a browser only lets a page read a server that
+[allows it](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). `examples/weather` uses all of it.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -143,6 +172,7 @@ passwords. What the user picked in `s.env.look` is saved by itself.
 | `framework/mac`, `web`, `ios`, `android` | The code that runs an app on each platform. |
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
+| `examples/weather/` | The weather in any city, from a public server. |
 
 `bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
 
@@ -172,7 +202,7 @@ nothing was compared with Flutter.
 - **Typing:** a field has one line. Android has no @ key in front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
-- Not started: internet requests, pictures, camera and other phone features, live reload.
+- Not started: pictures, camera and other phone features, live reload.
 
 ## License
 

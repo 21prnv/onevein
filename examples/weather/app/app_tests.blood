@@ -1,0 +1,53 @@
+namespace app
+
+const PUNE: str = "{\"results\":[{\"id\":1259229,\"name\":\"Pune\",\"latitude\":18.52,\"longitude\":73.86,\"country\":\"India\"}]}"
+const SUNNY: str = "{\"current\":{\"temperature_2m\":20.7,\"weather_code\":0,\"wind_speed_10m\":1.4},\"daily\":{\"time\":[\"2026-12-28\",\"2026-12-29\"],\"temperature_2m_max\":[29.5,30.3],\"temperature_2m_min\":[16.8,17.6],\"weather_code\":[51,2]}}"
+
+fn tell(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, move msg, mut cmds)
+}
+
+test "a search ends in a forecast" {
+    let s = State.new(vein.Env {})
+    tell(mut s, .Write(" pune "))
+    tell(mut s, .Find)
+    assert s.env.load("places") is .Waiting
+    let answer = s.env.pretend("places", 200, PUNE)
+    tell(mut s, .Vein(answer))
+    assert s.env.load("weather") is .Waiting && s.words == ""
+    let answer = s.env.pretend("weather", 200, SUNNY)
+    tell(mut s, .Vein(answer))
+    let .Some(w) = s.weather else { assert false; return }
+    assert degrees(w.current.temperature_2m) == "21°" && w.daily.time.len() == 2
+
+    // The next start begins with the same city.
+    let again = State.new(vein.Env { kept: [vein.Kept { key: "place", value: s.env.saved("place") ?? "" }] })
+    let .Some(place) = again.place else { assert false; return }
+    assert place.name == "Pune" && again.env.load("weather") is .Waiting
+}
+
+test "a city nobody knows" {
+    let s = State.new(vein.Env {})
+    tell(mut s, .Write("Xyzzy"))
+    tell(mut s, .Find)
+    let answer = s.env.pretend("places", 200, "{\"generationtime_ms\":0.5}")
+    tell(mut s, .Vein(answer))
+    assert s.unknown == "Xyzzy" && s.place is .None
+}
+
+test "try again asks once more" {
+    let s = State.new(vein.Env {})
+    tell(mut s, .Write("Pune"))
+    tell(mut s, .Find)
+    let answer = s.env.pretend("places", 0, "")
+    tell(mut s, .Vein(answer))
+    assert s.env.load("places") is .Failed
+    tell(mut s, .Retry)
+    assert s.env.load("places") is .Waiting
+}
+
+test "days have the right names" {
+    assert weekday("2026-12-28") == "Monday" && weekday("2024-02-29") == "Thursday" && weekday("2027-01-01") == "Friday"
+    assert weekday("soon") == "soon"
+}
