@@ -39,7 +39,7 @@ pub fn start(platform: vein.Platform, first: [u8]) -> Host {
     env.hear(first)
     let before = std.mem.replace(mut env.before, "")
     let model = app.State.new(move env)
-    if before.is_empty() { return Host { model: move model } }
+    if before.is_empty() { model.env.follow(); return Host { model: move model } }
     let old = std.json.decode<app.State>(before) catch {
         bad => {
             // Such as a new field without a value to start with.

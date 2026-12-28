@@ -6,6 +6,7 @@ import { decodeHalf } from './render.js'
 import { openWindow as open } from './blood_window.js'
 import * as photos from './photo.js'
 import * as places from './place.js'
+import * as reminders from './remind.js'
 export * from './blood_window.js'
 
 const DOWN_MOVE_UP = [4, 3, 5]
@@ -309,6 +310,11 @@ function handle(app, parts) {
   if (text(0) === 'photo') {
     photos.ask(text(2) === 'camera').then(({ name, why }) => tell(app, pack('picked', text(1), name ? '200' : '0', why ?? '', name ?? '')))
   }
+  if (text(0) === 'remind') {
+    const what = { key: text(2), title: text(3), text: text(4), page: text(5), daily: text(6) === 'daily', when: Number(text(7)) }
+    reminders.remind(what, page => tell(app, pack('visit', page))).then(yes => tell(app, pack('answer', text(1), yes ? '200' : '0', yes ? '' : 'no notes', '')))
+  }
+  if (text(0) === 'unremind') reminders.unremind(text(1))
   if (text(0) === 'locate') {
     places.find(text(2) === 'spot').then(({ place, why }) => tell(app, pack('answer', text(1), place ? '200' : '0', why ?? '', place ?? '')))
   }

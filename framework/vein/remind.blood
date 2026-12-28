@@ -1,0 +1,46 @@
+/// Reminders: notifications that the app plans and the device shows, also while the app is closed. They need
+/// no server and no internet.
+namespace vein
+
+/// When a reminder shows.
+@derive(Copy, Eq, Show)
+pub enum When {
+    /// Once, after this many seconds.
+    After(f64)
+    /// Every day at this time, on the clock of the device.
+    Daily { hour: u32, minute: u32 }
+}
+
+pub struct Reminder {
+    title: str
+    text: str = ""
+    when: When
+    /// The page that opens when the user taps it, such as "task/3". Without one, the app comes to the front.
+    page: str = ""
+}
+
+/// Plans a reminder. `key` is the app's own name for it, and a new one takes the place of an older one under
+/// the same name. The first time, the device asks the user whether the app may do this. The app gets an event
+/// that `Event.answers` tells apart by `key`, and `Env.trouble` says it if the user does not want any.
+pub fn Env.remind(mut e: Env, key: str, what: Reminder) {
+    let n = e.begin(key)
+    let m = Message.new("remind")
+    m.add("$n")
+    m.add(key)
+    m.add(what.title)
+    m.add(what.text)
+    m.add(what.page)
+    match what.when {
+        .After(seconds) => { m.add("after"); m.add("${std.num.max(std.f64.round(seconds * 1000.0), 1.0).to_u64()}") }
+        .Daily { hour, minute } => { m.add("daily"); m.add("${hour % 24 * 60 + minute % 60}") }
+    }
+    e.calls.push(move m)
+}
+
+/// Takes back the reminder `key`, also if it is on the screen already.
+pub fn Env.drop_reminder(mut e: Env, key: str) {
+    e.cancel(key)
+    let m = Message.new("unremind")
+    m.add(key)
+    e.calls.push(move m)
+}

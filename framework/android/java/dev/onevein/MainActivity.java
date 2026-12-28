@@ -15,6 +15,9 @@ public final class MainActivity extends Activity {
         BloodView view = new BloodView(this);
         view.setId(1); // Must stay the same so Android can restore the view.
         Device.open(this, view);
+        // A tapped reminder only counts once, and not again when Android brings the app back.
+        boolean again = state != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (!again) Device.visit(getIntent());
         setContentView(view);
     }
 
@@ -33,6 +36,14 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] what, int[] answers) {
         super.onRequestPermissionsResult(code, what, answers);
-        Place.decided(this, code);
+        if (code % 4 == 2) Reminder.decided(code);
+        else Place.decided(this, code);
+    }
+
+    /** The user tapped a reminder while the app was open, or while Android kept its window without the app. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Device.visit(intent);
     }
 }
