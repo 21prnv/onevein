@@ -1,0 +1,162 @@
+namespace vein
+
+/// What a field is for. It picks the keyboard on a phone. A `Secret` shows dots.
+@derive(Copy, Eq, Show)
+pub enum Purpose { Text, Email, Number, Link, Secret }
+
+/// What the Enter key says on a phone, and what happens after it. `Next` moves on to the next field,
+/// `Send` stays in this one, and the others close the keyboard.
+@derive(Copy, Eq, Show)
+pub enum Enter { Done, Next, Search, Send, Go }
+
+/// How a field looks and what it is for. Screen readers read out the `label`. An empty field shows the
+/// `hint`, or the label if there is none.
+pub struct Field {
+    label: str
+    hint: str = ""
+    purpose: Purpose = .Text
+    enter: Enter = .Done
+}
+
+/// Space at the left and the right of the text.
+const SIDE: f32 = 14.0
+
+const PURPOSES: [Purpose; 5] = [.Text, .Email, .Number, .Link, .Secret]
+const ENTERS: [Enter; 5] = [.Done, .Next, .Search, .Send, .Go]
+
+/// One line of text that people can type in. The app keeps the text as `value`. `send` gets the new
+/// text after every change, and `done` is sent when the Enter key is pressed.
+///
+/// ```blood
+/// vein.field(mut v, s.env, "name", s.name, vein.Field { label: "Your name" }, |move t| Msg.Name(move t), .None)
+/// ```
+pub fn field<Msg>(
+    mut v: ui.View<Msg>, env: Env, key: str, value: str, f: Field, send: |move str| -> Msg, move done: Option<Msg>,
+) {
+    let t = env.colours()
+    let mac = env.platform is .Mac
+    let look = v.style(ui.Style {
+        color: .Some(if value.len == 0 { t.muted } else { t.text })
+        caret_ink: .Some(t.accent)
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: if mac { 8.0 } else { 12.0 }
+        // The caret is as tall as the space this leaves.
+        pad: ui.Insets.xy(SIDE, env.tall() / 4.0)
+        font: ui.Font.sized(if mac { 14.0 } else { 16.0 }, ui.FACE_REGULAR)
+    })
+    let spec = ui.FieldSpec { h: .Fixed(env.tall()), style: look }
+    let hint = if f.hint.len > 0 { f.hint } else { f.label }
+    if f.purpose is .Secret {
+        // The engine only ever sees the dots, so the edit has to be done on the text itself.
+        let edit: Option<ui.FieldChange> = if v.request is .Some(r) { .Some(r.change.clone()) } else { .None }
+        v.field(key, hint, dots(value), spec) { move _ => send(if edit is .Some(e) { unseen(value, e) } else { value.clone() }) }
+    } else {
+        v.field(key, hint, value, spec) { move text => send(move text) }
+    }
+    if done is .Some(msg) { v.on_key(.Enter, ui.Mods {}, move msg) }
+    if v.fields.len() == 0 { return }
+    // A field with one line has no use for these two numbers. The first tells the platform what the field
+    // is for, and the second that it should get the focus.
+    v.fields[v.fields.len() - 1].scroll_y = code(f.purpose, f.enter).to_f32()
+    if env.wanted.len > 0 && env.wanted == key { v.fields[v.fields.len() - 1].top_inset = 1.0 }
+    if f.hint.len > 0 && v.decl.marks.len() > 0 {
+        let at = v.decl.bytes.len().to_u32()
+        for i in 0..f.label.len { v.decl.bytes.push(f.label.byte(i)) }
+        v.decl.marks[v.decl.marks.len() - 1].field_label = .Some((at, f.label.len.to_u32()))
+    }
+}
+
+/// Lets people type in the field `key` right away, as soon as it is on screen. On a phone that opens the
+/// keyboard.
+pub fn Env.type_in(mut e: Env, key: str) { e.wanted = key.clone() }
+
+/// A field's purpose and Enter key as one number. It is never 0.
+pub fn code(purpose: Purpose, enter: Enter) -> u32 {
+    let n: u32 = 8
+    for i in 0..PURPOSES.len { if PURPOSES[i] == purpose { n += i.to_u32() } }
+    for i in 0..ENTERS.len { if ENTERS[i] == enter { n += i.to_u32() * 16 } }
+    n
+}
+
+pub fn purpose(code: u32) -> Purpose {
+    let i = (code & 7).to_u64()
+    if i < PURPOSES.len { PURPOSES[i] } else { .Text }
+}
+
+pub fn enter(code: u32) -> Enter {
+    let i = (code >> 4).to_u64()
+    if i < ENTERS.len { ENTERS[i] } else { .Done }
+}
+
+/// A dot for every letter of `value`.
+pub fn dots(value: str) -> str {
+    let out = ""
+    for i in 0..value.len { if starts(value, i) { out.push("•") } }
+    out
+}
+
+/// Whether a letter starts at byte `i`.
+fn starts(s: str, i: u64) -> bool { i >= s.len || (s.byte(i) & 192) != 128 }
+
+/// Where letter `n` of `s` starts.
+fn letter(s: str, n: u64) -> u64 {
+    let seen: u64 = 0
+    for i in 0..s.len {
+        if !starts(s, i) { continue }
+        if seen == n { return i }
+        seen += 1
+    }
+    s.len
+}
+
+/// How many letters start before byte `end` of `s`.
+fn letters(s: str, end: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(end, s.len) { if starts(s, i) { n += 1 } }
+    n
+}
+
+/// Makes an edit of the dots on the text behind them.
+fn unseen(value: str, edit: ui.FieldChange) -> str {
+    let one = "•".len
+    let from = edit.selection.start() / one
+    let to = edit.selection.end() / one
+    match edit.operation {
+        .Backspace => if from == to && from > 0 { from -= 1 }
+        .ForwardDelete => if from == to { to += 1 }
+        .Type | .Commit | .Paste | .Cut => ()
+        // There is no history of a secret.
+        .Select | .Undo | .Redo => return value.clone()
+    }
+    let out = value[0..letter(value, from)].clone()
+    if edit.operation is .Type | .Commit | .Paste { out.push(edit.text) }
+    out.push(value[letter(value, to)..value.len])
+    out
+}
+
+/// What the phone's keyboard changed: the bytes `from..to` of the old text became `text`.
+pub struct Edit { from: u64, to: u64, text: str }
+
+/// Finds what changed between `old` and `new`. `caret` is where the caret is in the new text, which
+/// tells which of several equal letters was typed or deleted.
+pub fn edit(old: str, new: str, caret: u64) -> Option<Edit> {
+    if old == new { return .None }
+    let most = std.num.min(old.len, new.len)
+    let same: u64 = 0
+    while same < most && old.byte(old.len - 1 - same) == new.byte(new.len - 1 - same) { same += 1 }
+    // What comes after the caret was not touched, and what comes right before it was.
+    if caret <= new.len && same > new.len - caret { same = new.len - caret }
+    while same > 0 && (!starts(old, old.len - same) || !starts(new, new.len - same)) { same -= 1 }
+    let head: u64 = 0
+    while head < most - same && old.byte(head) == new.byte(head) { head += 1 }
+    while head > 0 && (!starts(old, head) || !starts(new, head)) { head -= 1 }
+    .Some(Edit { from: head, to: old.len - same, text: new[head..new.len - same].clone() })
+}
+
+/// The same edit on a field that shows `dots(old)`.
+pub fn Edit.on_dots(e: Edit, old: str) -> Edit {
+    let one = "•".len
+    Edit { from: letters(old, e.from) * one, to: letters(old, e.to) * one, text: e.text.clone() }
+}

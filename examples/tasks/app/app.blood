@@ -1,7 +1,7 @@
 /// One task list app. Every platform draws these same screens and runs this same logic.
 namespace app
 
-/// How many tasks the list holds. Only the rows on screen are ever drawn.
+/// How many made-up tasks the list starts with. Only the rows on screen are ever drawn.
 pub const COUNT: u64 = 10_000
 /// Height of one row, in points.
 pub const ROW: f32 = 56.0
@@ -12,49 +12,85 @@ const THINGS: [str; 9] = [
     "the contract",
 ]
 
-@derive(Copy, Eq)
 pub enum Msg {
     Toggle(u64)
     /// Opens the page of a task.
     Open(u64)
     Show(u64)
+    /// Shows only tasks with this text in them.
+    Find(str)
+    /// Opens the page to write a new task on.
+    New
+    Write(str)
+    /// Adds the task that was written.
+    Add
     Vein(vein.Event)
 }
 
 pub struct State {
     env: vein.Env
+    /// The titles of the tasks people added. Their numbers go on after the made-up ones.
+    own: Vec<str>
     /// One flag for each task.
     done: Vec<bool>
-    /// The tasks the filter lets through, in order.
+    /// The tasks the filter and the search let through, in order.
     rows: Vec<u64>
     finished: u64
     /// 0 shows all, 1 shows open tasks, 2 shows finished ones.
     filter: u64 = 0
+    find: str = ""
+    /// The task being written.
+    draft: str = ""
 }
 
-/// The first state, with every third task already done.
+/// The first state: every third made-up task is done, and then come the changes from earlier runs.
 pub fn State.new(move env: vein.Env) -> State {
     env.tabs(["tasks", "settings"])
-    State {
-        env: move env
-        done: [i % 3 == 0 for i in 0..COUNT]
-        rows: [i for i in 0..COUNT]
-        finished: (COUNT + 2) / 3
+    let own: Vec<str> = []
+    for line in (env.saved("own") ?? "").split("\n") { if line.len > 0 { own.push(line.clone()) } }
+    let done = [i < COUNT && i % 3 == 0 for i in 0..COUNT + own.len()]
+    for n in (env.saved("changed") ?? "").split(" ") {
+        let i = std.num.parse_u64(n) catch { _ => continue }
+        if i < done.len() { done[i] = !done[i] }
     }
+    let finished: u64 = 0
+    for d in done { if d { finished += 1 } }
+    let s = State { env: move env, own: move own, done: move done, rows: [], finished }
+    refilter(mut s)
+    s
 }
 
 /// The title of task `i`.
-pub fn title(i: u64) -> str { "${VERBS[i % 8]} ${THINGS[i % 9]}" }
+pub fn title(s: State, i: u64) -> str { if i < COUNT { "${VERBS[i % 8]} ${THINGS[i % 9]}" } else { s.own[i - COUNT].clone() } }
 
-fn keep(s: State, i: u64) -> bool {
-    match s.filter {
+/// `find` is in small letters.
+fn keep(s: State, i: u64, find: str) -> bool {
+    let shows = match s.filter {
         1 => !s.done[i]
         2 => s.done[i]
         _ => true
     }
+    shows && (find.len == 0 || title(s, i).lower().contains(find))
 }
 
-fn refilter(mut s: State) { s.rows = [i for i in 0..COUNT if keep(s, i)] }
+/// The newest tasks come first.
+fn refilter(mut s: State) {
+    let find = s.find.lower()
+    let rows: Vec<u64> = []
+    for n in 0..s.own.len() {
+        let i = COUNT + s.own.len() - 1 - n
+        if keep(s, i, find) { rows.push(i) }
+    }
+    for i in 0..COUNT { if keep(s, i, find) { rows.push(i) } }
+    s.rows = move rows
+}
+
+/// Saves which tasks are not as they started.
+fn save_done(mut s: State) {
+    let out = ""
+    for i in 0..s.done.len() { if s.done[i] != (i < COUNT && i % 3 == 0) { out.push("$i ") } }
+    s.env.save("changed", out)
+}
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.env.colours()
@@ -63,6 +99,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
             match page.part(0) {
                 "task" => task(s, page, t, mut v)
+                "new" => new(s, page, t, mut v)
                 "settings" => settings(s, page, t, mut v)
                 _ => tasks(s, t, mut v)
             }
@@ -82,25 +119,53 @@ fn tasks(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
         v.row("top", ui.Box { align: .Center }) { mut v =>
             v.text("title", "Tasks", big)
             v.space()
-            v.text("count", "${s.finished} of ${COUNT} done", muted)
+            v.text("count", "${s.finished} of ${s.done.len()} done", muted)
+            let round = v.style(ui.Style { corners: .Capsule, bg: .Some(t.accent), pressed_bg: .Some(t.accent.with_alpha(0.7)) })
+            v.spacer("gap", .Fixed(12.0), .Fixed(1.0))
+            v.col("new", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: round }) { mut v =>
+                vein.icon(mut v, "plus", .Plus, 22.0, vein.ink_on(t.accent))
+            }
+            v.on_click(.New)
+            v.describe(0, "New task")
         }
+        let search = vein.Field { label: "Search tasks", enter: .Search }
+        vein.field(mut v, s.env, "find", s.find, search, |move text| Msg.Find(move text), .None)
         ui.kit.segments(mut v, "filter", ["All", "Open", "Done"], s.filter, 260.0, kit, |i| Msg.Show(i))
     }
     ui.kit.divider_h(mut v, "line", kit)
+    if s.rows.len() == 0 {
+        let none = v.style(ui.Style { color: .Some(t.muted), pad: ui.Insets.all(24.0) })
+        v.text("none", "Nothing here.", none)
+        return
+    }
     list(s, t, mut v)
+}
+
+/// The page to write a new task on.
+fn new(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
+    vein.header(mut v, s.env, page, "New task", |e| Msg.Vein(e))
+    let body = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("body", ui.Box { gap: 14.0, style: body }) { mut v =>
+        let write = vein.Field { label: "New task", hint: "What needs to be done?" }
+        vein.field(mut v, s.env, "draft", s.draft, write, |move text| Msg.Write(move text), .Some(.Add))
+        vein.button(mut v, s.env, "add", "Add", .Main, .Add)
+        v.text("kept", "It is still there after you close the app.", muted)
+    }
 }
 
 /// The page of one task.
 fn task(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
     // A link can ask for a task that does not exist.
-    let i = page.number(1) ?? COUNT
-    vein.header(mut v, s.env, page, if i < COUNT { "Task ${i + 1}" } else { "Task" }, |e| Msg.Vein(e))
+    let count = s.done.len()
+    let i = page.number(1) ?? count
+    vein.header(mut v, s.env, page, if i < count { "Task ${i + 1}" } else { "Task" }, |e| Msg.Vein(e))
     let body = v.style(ui.Style { pad: ui.Insets.all(24.0) })
     let big = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
-        if i >= COUNT { v.text("none", "There is no such task.", muted); return }
-        v.text_box("name", title(i), .Fill, .Hug, big)
+        if i >= count { v.text("none", "There is no such task.", muted); return }
+        v.text_box("name", title(s, i), .Fill, .Hug, big)
         v.text("state", if s.done[i] { "Done" } else { "Still open" }, muted)
         v.space()
         if s.done[i] { vein.button(mut v, s.env, "toggle", "Open it again", .Quiet, .Toggle(i)) } else {
@@ -119,7 +184,7 @@ fn settings(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
             v.space()
             ui.kit.segments_of(mut v, "choice", s.env.look, 230.0, s.env.theme(), |l| Msg.Vein(.Look(l)))
         }
-        v.text("about", "${COUNT} tasks, drawn by OneVein.", muted)
+        v.text("about", "${s.done.len()} tasks, drawn by OneVein.", muted)
     }
 }
 
@@ -137,24 +202,41 @@ fn list(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             v.on_click(.Toggle(i))
             v.describe(if s.done[i] { ui.CHECKED } else { 0 }, "Done")
-            v.text("name", title(i), if s.done[i] { muted } else { ui.StyleId.none() })
+            v.text("name", title(s, i), if s.done[i] { muted } else { ui.StyleId.none() })
             v.space()
             v.text_box("n", "${i + 1}", .Fixed(56.0), .Hug, right)
         }
         v.on_click(.Open(i))
-        v.describe(0, title(i))
+        v.describe(0, title(s, i))
     }
 }
 
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
-    match msg {
+    match move msg {
         .Toggle(i) => {
             s.done[i] = !s.done[i]
             if s.done[i] { s.finished += 1 } else { s.finished -= 1 }
             if s.filter != 0 { refilter(mut s) }
+            save_done(mut s)
         }
         .Open(i) => s.env.open("task/$i")
         .Show(f) => { s.filter = f; s.env.scroll_to("tasks", 0.0); refilter(mut s) }
+        .Find(text) => { s.find = move text; s.env.scroll_to("tasks", 0.0); refilter(mut s) }
+        .New => { s.env.open("new"); s.env.type_in("draft") }
+        .Write(text) => s.draft = move text
+        .Add => {
+            let name = s.draft.trim().clone()
+            if name.len == 0 { return }
+            s.own.push(move name)
+            s.done.push(false)
+            s.draft = ""
+            let all = ""
+            for one in s.own { all.push("$one\n") }
+            s.env.save("own", all)
+            s.env.scroll_to("tasks", 0.0)
+            refilter(mut s)
+            let _ = s.env.back()
+        }
         .Vein(e) => s.env.on(e)
     }
 }

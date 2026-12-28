@@ -1,0 +1,47 @@
+/// What the device keeps for the app after it closes: `NSUserDefaults` on Apple's platforms, shared
+/// preferences on Android and `localStorage` on the web. It is meant for settings and short lists, because
+/// all of it is read when the app starts. Do not keep passwords in it.
+namespace vein
+
+/// One thing the device keeps.
+pub struct Kept { key: str, value: str }
+
+/// What the app saved as `key`, now or in an earlier run. It is there from the start, so `State.new` can
+/// already use it.
+pub fn Env.saved(e: Env, key: str) -> Option<str> {
+    for k in e.kept { if k.key == key { return .Some(k.value.clone()) } }
+    .None
+}
+
+/// Keeps `value` as `key` on the device.
+pub fn Env.save(mut e: Env, key: str, value: str) {
+    if !e.keep(key, value) { return }
+    let m = Message.new("keep")
+    m.add(key)
+    m.add(value)
+    e.calls.push(move m)
+}
+
+/// Makes the device forget `key`.
+pub fn Env.forget(mut e: Env, key: str) {
+    let left: Vec<Kept> = []
+    let before = e.kept.len()
+    for k in e.kept { if k.key != key { left.push(Kept { key: k.key.clone(), value: k.value.clone() }) } }
+    e.kept = move left
+    if e.kept.len() == before { return }
+    let m = Message.new("forget")
+    m.add(key)
+    e.calls.push(move m)
+}
+
+/// Returns whether that changed anything.
+fn Env.keep(mut e: Env, key: str, value: str) -> bool {
+    for i in 0..e.kept.len() {
+        if e.kept[i].key != key { continue }
+        if e.kept[i].value == value { return false }
+        e.kept[i].value = value.clone()
+        return true
+    }
+    e.kept.push(Kept { key: key.clone(), value: value.clone() })
+    true
+}

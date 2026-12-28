@@ -1,6 +1,8 @@
 package dev.onevein;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.view.WindowInsetsController;
@@ -10,6 +12,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.bloodlang.ui.BloodView;
 
 /**
@@ -29,7 +32,21 @@ final class Device {
 
     /** What the app should know before it draws. The app calls it on its own thread. */
     static byte[] first() {
-        return pack("look", look(activity.getResources().getConfiguration()));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        add(out, pack("look", look(activity.getResources().getConfiguration())));
+        for (Map.Entry<String, ?> kept : store().getAll().entrySet()) {
+            String value = (String) kept.getValue();
+            add(out, pack("kept", kept.getKey(), value.substring(1, value.length() - 1)));
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * What Env.save keeps. Every value has a quote at both ends, because Android adds spaces to one that
+     * ends in a new line.
+     */
+    private static SharedPreferences store() {
+        return activity.getSharedPreferences("onevein", Context.MODE_PRIVATE);
     }
 
     static void changed(Configuration now) {
@@ -58,6 +75,8 @@ final class Device {
     private static void handle(List<byte[]> parts) {
         switch (text(parts, 0)) {
             case "look": show(text(parts, 1).equals("light")); break;
+            case "keep": store().edit().putString(text(parts, 1), '"' + text(parts, 2) + '"').apply(); break;
+            case "forget": store().edit().remove(text(parts, 1)).apply(); break;
             default: break;
         }
     }
@@ -86,9 +105,13 @@ final class Device {
         for (Object part : parts) {
             byte[] bytes = part instanceof byte[] ? (byte[]) part : ((String) part).getBytes(StandardCharsets.UTF_8);
             put(out, bytes.length);
-            out.write(bytes, 0, bytes.length);
+            add(out, bytes);
         }
         return out.toByteArray();
+    }
+
+    private static void add(ByteArrayOutputStream out, byte[] bytes) {
+        out.write(bytes, 0, bytes.length);
     }
 
     private static void put(ByteArrayOutputStream out, int n) {

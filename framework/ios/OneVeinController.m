@@ -12,7 +12,7 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { Select = 256 };
 // vein.FINGER: the pointer is a finger.
 enum { Finger = 0x40000000 };
-// EV_EDGES in main.blood.
+// EV_EDGES in main.blood. mods is 1 while the keyboard is open.
 enum { Edges = 257 };
 // In device.m: tells the app that the phone changed between light and dark.
 extern void onevein_look_changed(void);
@@ -29,11 +29,17 @@ enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 @property(nonatomic) CADisplayLink *link;
 @property(nonatomic) UITextField *input;
 @property(nonatomic) NSUInteger editorBytes;
+@property(nonatomic) uint32_t purpose;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic) BOOL wantsKeyboard, mirroring, suspended, retry, inFlight;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
+// Its top is where the keyboard starts, also while the keyboard slides.
+@property(nonatomic) UIView *ruler;
+// How much the keyboard covers in the frame on screen, and whether it is sliding.
+@property(nonatomic) CGFloat covered;
+@property(nonatomic) BOOL sliding;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
 @end
 
@@ -227,6 +233,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [nc addObserver:self selector:@selector(wake:) name:@"OneVeinWake" object:nil];
+    [nc addObserver:self selector:@selector(slide:) name:UIKeyboardWillChangeFrameNotification object:nil];
     return self;
 }
 
@@ -263,10 +270,24 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self setNeedsLayout];
 }
 
-// Tells the app how much the status bar and the line at the bottom cover.
+// How much of the view is under the keyboard, in this frame of its slide or at the end of it.
+- (CGFloat)coveredBy:(CALayer *)ruler {
+    return ruler ? MAX(0, self.bounds.size.height - ruler.frame.origin.y) : 0;
+}
+// Tells the app how much the status bar and the line at the bottom cover, and whether the keyboard is open.
 - (void)sendEdges {
     UIEdgeInsets safe = self.safeAreaInsets;
-    [self send:Edges mods:0 a:fixed(safe.top) b:fixed(safe.bottom) text:nil];
+    [self send:Edges mods:[self coveredBy:_ruler.layer] > 1 ? 1 : 0 a:fixed(safe.top) b:fixed(MAX(0, safe.bottom - _covered)) text:nil];
+}
+// The app gets the part of the view above the keyboard.
+- (void)sendSize {
+    [self sendEdges];
+    [self send:Resize mods:0 a:fixed(_size.width) b:fixed(_size.height - _covered) text:nil];
+}
+- (void)slide:(NSNotification *)notification {
+    (void)notification;
+    _sliding = YES;
+    _link.paused = NO;
 }
 - (void)safeAreaInsetsDidChange {
     [super safeAreaInsetsDidChange];
@@ -293,8 +314,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }
     _size = size;
     _scale = scale;
-    [self sendEdges];
-    [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
+    if (!_sliding) _covered = [self coveredBy:_ruler.layer];
+    [self sendSize];
 }
 
 // The app has messages to read. If it can not read them now, it does when it draws again.
@@ -305,7 +326,19 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (void)tick:(CADisplayLink *)link {
     (void)link;
-    [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
+    if (_sliding) {
+        CALayer *now = _ruler.layer.presentationLayer;
+        CGFloat covered = [self coveredBy:now ?: _ruler.layer];
+        // The slide is over when the ruler is where it should end up, and has no animation left.
+        _sliding = now && _ruler.layer.animationKeys.count > 0;
+        if (!_sliding) covered = [self coveredBy:_ruler.layer];
+        if (covered != _covered) {
+            _covered = covered;
+            [self sendSize];
+            return;
+        }
+    }
+    [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height - _covered) text:nil];
 }
 
 - (NSRange)selection {
@@ -349,8 +382,27 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (a && b) _input.selectedTextRange = [_input textRangeFromPosition:a toPosition:b];
 }
 
+// Picks the keyboard for a field. `purpose` is `vein.code` in field.blood.
+- (void)prepare:(uint32_t)purpose {
+    if (purpose == _purpose) return;
+    _purpose = purpose;
+    // In the order of vein.Purpose and vein.Enter.
+    const UIKeyboardType types[] = { UIKeyboardTypeDefault, UIKeyboardTypeEmailAddress, UIKeyboardTypeDecimalPad, UIKeyboardTypeURL, UIKeyboardTypeDefault };
+    const UIReturnKeyType enters[] = { UIReturnKeyDone, UIReturnKeyNext, UIReturnKeySearch, UIReturnKeySend, UIReturnKeyGo };
+    uint32_t type = MIN(purpose & 7, 4), enter = MIN(purpose >> 4, 4);
+    BOOL mirroring = _mirroring;
+    _mirroring = YES;
+    _input.keyboardType = types[type];
+    _input.returnKeyType = enters[enter];
+    _input.secureTextEntry = type == 4;
+    _input.autocapitalizationType = type == 0 ? UITextAutocapitalizationTypeSentences : UITextAutocapitalizationTypeNone;
+    _input.textContentType = type == 1 ? UITextContentTypeEmailAddress : type == 3 ? UITextContentTypeURL : type == 4 ? UITextContentTypePassword : nil;
+    if (_input.isFirstResponder) [_input reloadInputViews];
+    _mirroring = mirroring;
+}
+
 // Defers opening/closing the software keyboard while a touch is active so
-// keyboardLayoutGuide resizes never cancel an in-flight button press or drag.
+// a new size never cancels an in-flight button press or drag.
 - (void)syncKeyboard:(BOOL)edited {
     if (_wantsKeyboard) {
         _mirroring = YES;
@@ -387,7 +439,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
-    _link.paused = !_retry && !(requests & WantsFrame);
+    _link.paused = !_retry && !_sliding && !(requests & WantsFrame);
     if (requests & Snapshot) {
         NSMutableData *data = [NSMutableData dataWithLength:8192];
         uint64_t n = blood_ios_snapshot(_handle, data.mutableBytes, data.length);
@@ -400,8 +452,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         if (!n || n > data.length || ![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error])
             NSLog(@"Cannot save Blood snapshot: %@", error);
     }
-    _editorBytes = requests >> 8;
+    // From `Live.wants` in main.blood.
+    _editorBytes = requests >> 16;
     _wantsKeyboard = (requests & WantsKeyboard) != 0;
+    if (_wantsKeyboard) [self prepare:(requests >> 8) & 0xff];
     [self syncKeyboard:kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT];
     return YES;
 }
@@ -462,8 +516,9 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)edited:(NSNotification *)notification {
     (void)notification;
     if (_mirroring || !_wantsKeyboard) return;
-    NSData *text = [(_input.text ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
-    [self send:_input.markedTextRange ? UI_EV_PREEDIT : UI_EV_COMMIT mods:0 a:0 b:0 text:text];
+    NSString *now = _input.text ?: @"";
+    NSUInteger caret = [[now substringToIndex:NSMaxRange([self selection])] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    [self send:_input.markedTextRange ? UI_EV_PREEDIT : UI_EV_COMMIT mods:0 a:(int32_t)caret b:0 text:[now dataUsingEncoding:NSUTF8StringEncoding]];
     [self textFieldDidChangeSelection:_input];
 }
 - (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)replacement {
@@ -518,6 +573,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _surface = surface;
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
+    UIView *ruler = [UIView new];
+    ruler.userInteractionEnabled = NO;
+    ruler.translatesAutoresizingMaskIntoConstraints = NO;
+    surface.ruler = ruler;
+    [self.view addSubview:ruler];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     // Without a keyboard, the app reaches the bottom of the screen.
     self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
@@ -525,7 +585,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
+        [surface.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [ruler.topAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [ruler.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [ruler.widthAnchor constraintEqualToConstant:1],
+        [ruler.heightAnchor constraintEqualToConstant:1]
     ]];
 }
 @end

@@ -26,3 +26,10 @@ pub fn ink_on(paper: ui.Color) -> ui.Color {
     let bright = 0.2126 * paper.r + 0.7152 * paper.g + 0.0722 * paper.b
     ui.Color.from_rgb(if bright < 0.32 { 0xffffff } else { 0x111113 }, 1.0)
 }
+
+/// `c` as 0xRRGGBB, without how see-through it is.
+pub fn hex(c: ui.Color) -> u32 {
+    let r = ui.linear_to_srgb_u8(c.r).to_u32()
+    let g = ui.linear_to_srgb_u8(c.g).to_u32()
+    (r << 16) | (g << 8) | ui.linear_to_srgb_u8(c.b).to_u32()
+}

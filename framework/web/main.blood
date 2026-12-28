@@ -63,6 +63,7 @@ pub fn step_surface(
         let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, app.draw, host.on)
         s.host.after(ev, s.surface.win.slab.ran.len() > 0)
         if i == last {
+            s.host.focus(mut s.surface.win)
             if s.host.busy() { h.wakeup = .Now }
             return ui.web.write_header(h, mut header)
         }
@@ -106,6 +107,31 @@ pub fn page_visit(handle: u64, back: u32, path: [u8]) -> bool {
     }
     s.host.model.env.stir = true
     true
+}
+
+/// What the field `id` is for, as `vein.code`. It is 0 if there is no such field.
+@export("field_code")
+pub fn field_code(handle: u64, id: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for f in s.surface.win.slab.v.fields { if f.id.bits == id { return f.scroll_y.to_u32() } }
+    0u32
+}
+
+/// Writes what the field `id` shows while it is empty, and returns its length. It is 0 if it is not empty.
+@export("field_hint")
+pub fn field_hint(handle: u64, id: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for f in s.surface.win.slab.v.fields {
+        if f.id.bits != id || f.value_len > 0 { continue }
+        let node = f.node.to_u64()
+        let at = s.surface.win.slab.v.decl.text_at[node].to_u64()
+        let size = std.num.min(s.surface.win.slab.v.decl.text_len[node].to_u64(), out.len())
+        for i in 0..size { out[i] = s.surface.win.slab.v.decl.bytes[at + i] }
+        return size.to_u32()
+    }
+    0u32
 }
 
 @export("edit_surface")

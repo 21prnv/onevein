@@ -1,0 +1,116 @@
+namespace vein
+
+/// `old` with the edit from `old` to `new` made on it.
+fn redo(old: str, new: str, caret: u64) -> str {
+    let .Some(e) = edit(old, new, caret) else { return old.clone() }
+    let out = old[0..e.from].clone()
+    out.push(e.text)
+    out.push(old[e.to..old.len])
+    out
+}
+
+test "an edit is only what changed" {
+    let .Some(typed) = edit("ab", "axb", 2) else { assert false; return }
+    assert typed.from == 1 && typed.to == 1 && typed.text == "x"
+    let .Some(cut) = edit("hello world", "hello", 5) else { assert false; return }
+    assert cut.from == 5 && cut.to == 11 && cut.text == ""
+    assert edit("same", "same", 2) is .None
+    for (old, new, caret) in [("", "a", 1u64), ("a", "", 0), ("teh", "the ", 4), ("naïve", "naive", 3), ("日本", "日木", 6), ("ab", "xy", 9)] {
+        assert redo(old, new, caret) == new
+    }
+}
+
+test "the caret tells which of two equal letters was typed" {
+    let .Some(first) = edit("aa", "aaa", 1) else { assert false; return }
+    assert first.from == 0 && first.to == 0
+    let .Some(last) = edit("aa", "aaa", 3) else { assert false; return }
+    assert last.from == 2 && last.to == 2
+    let .Some(gone) = edit("aaa", "aa", 1) else { assert false; return }
+    assert gone.from == 1 && gone.to == 2
+}
+
+test "half a letter never changes" {
+    // é and è only differ in their second byte.
+    let .Some(e) = edit("é", "è", 2) else { assert false; return }
+    assert e.from == 0 && e.to == 2 && e.text == "è"
+}
+
+test "the number of a field says what it is for" {
+    for p in PURPOSES { for e in ENTERS {
+        let n = code(p, e)
+        assert n > 0 && purpose(n) == p && enter(n) == e
+    } }
+}
+
+struct Form { env: Env, name: str = "", pin: str = "", sent: u32 = 0 }
+
+enum Typed { Name(str), Pin(str), Sent }
+
+fn form(s: Form, mut v: ui.View<Typed>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        field(mut v, s.env, "name", s.name, Field { label: "Name", hint: "Ada" }, |move t| Typed.Name(move t), .Some(.Sent))
+        field(mut v, s.env, "pin", s.pin, Field { label: "Pin", purpose: .Secret, enter: .Go }, |move t| Typed.Pin(move t), .None)
+    }
+}
+
+fn typed(mut s: Form, move msg: Typed, move cmds: ui.Cmds<Typed>) -> ui.Cmds<Typed> {
+    match move msg {
+        .Name(t) => s.name = move t
+        .Pin(t) => s.pin = move t
+        .Sent => s.sent += 1
+    }
+    move cmds
+}
+
+fn opened(s: Form) -> ui.Scene<Typed> {
+    let w = ui.Scene.new<Typed>(320.0, 400.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, form)
+    w
+}
+
+fn change(mut w: ui.Scene<Typed>, mut s: Form, key: str, operation: ui.FieldOperation, from: u64, to: u64, text: str) {
+    let id = ui.key("root").child(key)
+    w.input_with(mut s, .Focus { id }, form, typed)
+    let selection = ui.FieldSelection { anchor: from, caret: to }
+    let _ = w.edit_field_with(mut s, id, ui.FieldChange { operation, selection, text: text.clone() }, form, typed)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, form)
+}
+
+test "typing reaches the app, and Enter does too" {
+    let s = Form { env: Env {} }
+    let w = opened(s)
+    change(mut w, mut s, "name", .Type, 0, 0, "Bo")
+    change(mut w, mut s, "name", .Type, 2, 2, "b")
+    assert s.name == "Bob"
+    w.input_with(mut s, .Focus { id: ui.key("root").child("name") }, form, typed)
+    w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, form, typed)
+    assert s.sent == 1
+}
+
+test "a secret is edited behind its dots" {
+    let s = Form { env: Env {} }
+    let w = opened(s)
+    let dot = "•".len
+    change(mut w, mut s, "pin", .Type, 0, 0, "1é3")
+    assert s.pin == "1é3" && dots(s.pin) == "•••"
+    change(mut w, mut s, "pin", .Backspace, 2 * dot, 2 * dot, "")
+    assert s.pin == "13"
+    change(mut w, mut s, "pin", .Type, dot, dot, "2")
+    assert s.pin == "123"
+    change(mut w, mut s, "pin", .Paste, 0, 2 * dot, "9")
+    assert s.pin == "93"
+    change(mut w, mut s, "pin", .Undo, dot, dot, "")
+    assert s.pin == "93"
+}
+
+test "a field says its label and its purpose" {
+    let s = Form { env: Env {} }
+    let w = opened(s)
+    let fields = w.slab.v.fields
+    assert purpose(fields[0].scroll_y.to_u32()) == .Text && purpose(fields[1].scroll_y.to_u32()) == .Secret
+    assert enter(fields[1].scroll_y.to_u32()) == .Go
+    let .Some(name) = w.a11y.node(ui.key("root").child("name")) else { assert false; return }
+    assert name.label_len == "Name".len.to_u32()
+}

@@ -1,0 +1,26 @@
+namespace vein
+
+test "what was kept is there from the start" {
+    let e = Env {}
+    let m = Message.new("kept")
+    m.add("name")
+    m.add("Ada")
+    e.hear(m.pack().view_of())
+    assert e.saved("name") == .Some("Ada")
+    assert e.saved("age") is .None
+    assert e.calls.len() == 0
+}
+
+test "saving tells the device once" {
+    let e = Env {}
+    e.save("name", "Ada")
+    e.save("name", "Ada")
+    e.save("name", "Bo")
+    assert e.saved("name") == .Some("Bo")
+    assert e.calls.len() == 2
+    assert e.calls[1].text(0) == "keep" && e.calls[1].text(1) == "name" && e.calls[1].text(2) == "Bo"
+    e.forget("name")
+    e.forget("name")
+    assert e.saved("name") is .None
+    assert e.calls.len() == 3 && e.calls[2].text(0) == "forget"
+}

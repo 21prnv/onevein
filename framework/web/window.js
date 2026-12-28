@@ -79,8 +79,29 @@ function unpack(bytes) {
 const night = matchMedia('(prefers-color-scheme: dark)')
 const look = () => pack('look', night.matches ? 'dark' : 'light')
 
+// What `Env.save` keeps. A browser can refuse to keep anything, and then the app works without it.
+const KEPT = 'onevein:'
+function kept() {
+  try {
+    return Object.keys(localStorage).filter(k => k.startsWith(KEPT))
+      .map(k => pack('kept', k.slice(KEPT.length), localStorage.getItem(k)))
+  } catch { return [] }
+}
+function keep(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(KEPT + key)
+    else localStorage.setItem(KEPT + key, value)
+  } catch (e) { console.warn('OneVein could not save', key, e) }
+}
+
 /// What the app should know before it draws.
-const first = () => look()
+function first() {
+  const all = [look(), ...kept()]
+  const out = new Uint8Array(all.reduce((n, m) => n + m.length, 0))
+  let at = 0
+  for (const m of all) { out.set(m, at); at += m.length }
+  return out
+}
 
 /// Sends a message to the app.
 function tell(app, message) {
@@ -91,9 +112,15 @@ function tell(app, message) {
 /// Does what the app asked for.
 function handle(app, parts) {
   const text = i => new TextDecoder().decode(parts[i])
+  if (text(0) === 'keep') keep(text(1), text(2))
+  if (text(0) === 'forget') keep(text(1), null)
   if (text(0) === 'look') {
     document.documentElement.style.colorScheme = text(1)
     document.documentElement.dataset.look = text(1)
+    const colour = i => '#' + Number(text(i)).toString(16).padStart(6, '0')
+    document.documentElement.style.setProperty('--ink', colour(2))
+    document.documentElement.style.setProperty('--accent', colour(3))
+    document.documentElement.style.setProperty('--muted', colour(4))
   }
 }
 
@@ -127,6 +154,58 @@ function visit(app, back, path) {
 const address = path => '#/' + encodeURI(path)
 function linked() {
   try { return location.hash.startsWith('#/') ? decodeURI(location.hash.slice(2)) : '' } catch { return '' }
+}
+
+// Blood lays an input over every field, and the browser draws its text. It has to look like `vein.field`.
+const style = document.createElement('style')
+style.textContent = `
+  #access input { font: 16px system-ui, sans-serif; padding: 0 14px; color: var(--ink, #18181b); caret-color: var(--accent, currentColor) }
+  #access input::placeholder { color: var(--muted, #71717a); opacity: 1 }
+  #access input:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 0; border-radius: 12px }
+`
+document.head.append(style)
+
+// In the order of vein.Purpose and vein.Enter.
+const PURPOSES = [
+  { autocapitalize: 'sentences' }, { inputmode: 'email', autocapitalize: 'none' }, { inputmode: 'decimal' },
+  { inputmode: 'url', autocapitalize: 'none' }, { type: 'password' },
+]
+const ENTERS = ['done', 'next', 'search', 'send', 'go']
+
+/// Gives new inputs their hint and the right keyboard for a phone.
+function prepareFields(app) {
+  for (const input of document.querySelectorAll('#access input')) {
+    const id = BigInt('0x' + input.dataset.id)
+    if (!input.value && !input.placeholder) {
+      input.placeholder = borrow(app, 512, at => {
+        const length = app.call.field_hint(app.handle, id, at, 512)
+        return new TextDecoder().decode(new Uint8Array(app.call.memory.buffer, at, length))
+      })
+    }
+    if (input.enterKeyHint) continue
+    const code = app.call.field_code(app.handle, id)
+    for (const [name, value] of Object.entries(PURPOSES[code & 7] ?? {})) input.setAttribute(name, value)
+    input.setAttribute('enterkeyhint', ENTERS[code >> 4] ?? 'done')
+  }
+}
+
+/// Blood's page keeps the keys of an input to itself, so this tells the app about Enter. On a phone, Enter
+/// also goes to the next field or closes the keyboard, as in `Host.entered`.
+function followEnter(app) {
+  const KEY = 7
+  const ENTER = 13
+  document.querySelector('#access').addEventListener('keydown', e => {
+    const input = e.target
+    if (e.key !== 'Enter' || e.isComposing || e.repeat || input.tagName !== 'INPUT') return
+    e.preventDefault()
+    app.ui.step(performance.now(), KEY, 0, ENTER)
+    draw()
+    if (!finger || document.activeElement !== input || input.enterKeyHint === 'send') return
+    const all = [...document.querySelectorAll('#access input')]
+    const next = input.enterKeyHint === 'next' ? all[all.indexOf(input) + 1] : null
+    if (next) next.focus()
+    else input.blur()
+  })
 }
 
 /// Keeps the browser's history in step with the app's pages. Returns what to call after every step.
@@ -176,7 +255,9 @@ export async function openWindow(...args) {
       : step.call(ui, now, kind, mods, a, b)
     follow()
     calls(app)
+    prepareFields(app)
     return out
   }
+  followEnter(app)
   return ui
 }

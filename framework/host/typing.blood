@@ -1,0 +1,66 @@
+namespace host
+
+/// The field people type in now, as it is on screen. A secret one holds dots.
+pub struct Typing { id: ui.Id, value: str, hint: str, code: u32 }
+
+/// The field in focus, unless it is not one to type in.
+pub fn typing(w: ui.Scene<app.Msg>) -> Option<Typing> {
+    let id = w.focused()
+    if id.is_none() { return .None }
+    let .Some(f) = ui.engine.current_field(w, id) else { return .None }
+    if f.read_only || !(f.kind is .SingleLine) { return .None }
+    let decl = if w.staged { w.draft.decl } else { w.slab.v.decl }
+    let node = f.node.to_u64()
+    let at = decl.text_at[node].to_u64()
+    let end = at + decl.text_len[node].to_u64()
+    let shown = std.text.from_utf8_slice(decl.bytes.view_of()[at..end]) catch { _ => return .None }
+    // An empty field shows its hint.
+    let empty = f.value_len == 0
+    .Some(Typing {
+        id
+        value: if empty { "" } else { shown.clone() }
+        hint: if empty { shown.clone() } else { "" }
+        code: f.scroll_y.to_u32()
+    })
+}
+
+/// The phone's keyboard changed the text of the field in focus from `old` to `new`, with the caret at
+/// byte `caret`. A field with a secret may show more than its dots: `old` is what the keyboard had.
+pub fn Host.typed(mut h: Host, mut w: ui.Scene<app.Msg>, old: str, new: str, caret: u64, t_ns: u64) {
+    let .Some(now) = typing(w) else { return }
+    let .Some(e) = vein.edit(old, new, caret) else { return }
+    if vein.purpose(now.code) is .Secret { e = e.on_dots(old) }
+    let size = now.value.len
+    let _ = w.edit_field_with(mut h.model, now.id, ui.FieldChange {
+        operation: if e.text.len == 0 { .Cut } else { .Paste }
+        selection: ui.FieldSelection { anchor: std.num.min(e.from, size), caret: std.num.min(e.to, size) }
+        text: e.text.clone()
+        time_ns: t_ns
+    }, app.draw, on)
+}
+
+/// Runs after the Enter key of a phone's keyboard was pressed in the field `was`. Returns whether the next
+/// field should get the focus.
+pub fn Host.entered(mut h: Host, mut w: ui.Scene<app.Msg>, was: Typing) -> bool {
+    // The app may have moved on by itself.
+    if w.focused() != was.id { return false }
+    match vein.enter(was.code) {
+        .Next => return true
+        .Send => ()
+        .Done | .Search | .Go => w.input_with(mut h.model, .Focus { id: ui.Id.none() }, app.draw, on)
+    }
+    false
+}
+
+/// Runs after a frame. It gives the focus to the field that `Env.type_in` asked for.
+pub fn Host.focus(mut h: Host, mut w: ui.Scene<app.Msg>) {
+    if h.model.env.wanted.len == 0 { return }
+    let id = ui.Id.none()
+    for f in w.slab.v.fields { if f.top_inset == 1.0 { id = f.id } }
+    if !id.is_none() { w.input_with(mut h.model, .Focus { id }, app.draw, on) }
+    h.tries += 1
+    // A page that just opened may not be there yet, or not take the focus yet.
+    let there = !id.is_none() && w.focused() == id
+    if there || (h.tries > 10 && !h.model.env.turning()) { h.model.env.wanted = ""; h.tries = 0 }
+    h.model.env.stir = true
+}

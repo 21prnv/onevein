@@ -2,6 +2,8 @@ namespace app
 
 const W: f32 = 400.0
 const H: f32 = 700.0
+/// About where the list starts.
+const TOP: f32 = 190.0
 
 fn step(mut s: State, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell) { let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw) }
 
@@ -16,7 +18,7 @@ test "a row toggles and the count follows" {
     step(mut s, mut w, mut sh)
     let before = s.finished
     let was = s.done[1]
-    let y = 120.0 + ROW * 2.0
+    let y = TOP + ROW * 2.0
     send(mut s, mut w, .Down { x: 30.0, y })
     send(mut s, mut w, .Up { x: 30.0, y })
     let changed: u64 = 0
@@ -58,7 +60,7 @@ test "a row opens the page of its task, and a made-up link does not break it" {
     let w = ui.Scene.open<Msg>(64, W, H)
     let sh = ui.FakeShell {}
     step(mut s, mut w, mut sh)
-    let y = 120.0 + ROW * 2.0
+    let y = TOP + ROW * 2.0
     send(mut s, mut w, .Down { x: 200.0, y })
     send(mut s, mut w, .Up { x: 200.0, y })
     assert s.env.depth() == 1 && s.env.path().starts_with("task/")
@@ -68,4 +70,31 @@ test "a row opens the page of its task, and a made-up link does not break it" {
         step(mut s, mut w, mut sh)
     }
     assert s.env.depth() == 5
+}
+
+test "a new task comes first, and is still there in the next run" {
+    let s = State.new(vein.Env {})
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Add, mut c)
+    assert s.own.len() == 0
+    on(mut s, .New, mut c)
+    on(mut s, .Write("  Buy milk "), mut c)
+    on(mut s, .Add, mut c)
+    assert s.rows[0] == COUNT && title(s, COUNT) == "Buy milk" && s.draft == "" && s.env.depth() == 0
+    on(mut s, .Toggle(COUNT), mut c)
+    on(mut s, .Toggle(0), mut c)
+    let next = vein.Env {}
+    for key in ["own", "changed"] { next.save(key, s.env.saved(key) ?? "") }
+    let again = State.new(move next)
+    assert title(again, COUNT) == "Buy milk" && again.done[COUNT] && !again.done[0]
+    assert again.finished == s.finished && again.own.len() == 1 && again.rows.len() == s.rows.len()
+}
+
+test "searching shows only the tasks with that text" {
+    let s = State.new(vein.Env {})
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Find("INVOICE"), mut c)
+    assert s.rows.len() > 0 && s.rows.all(|i| title(s, i).contains("invoice"))
+    on(mut s, .Find("no such task"), mut c)
+    assert s.rows.len() == 0
 }

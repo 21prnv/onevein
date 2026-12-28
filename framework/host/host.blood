@@ -26,6 +26,9 @@ pub struct Host {
     wide: f32 = 0.0
     /// Whether the device knows the app as light.
     light: Option<bool> = .None
+    accent: u32 = 0
+    /// For how many frames a field was asked to take the focus.
+    tries: u32 = 0
     touch: vein.Touch = vein.Touch {}
     queue: vein.Queue = vein.Queue {}
 }
@@ -40,10 +43,16 @@ pub fn start(platform: vein.Platform, first: [u8]) -> Host {
 /// Messages for the device, since the last time. They are packed one after the other.
 pub fn Host.calls(mut h: Host) -> Vec<u8> {
     let light = h.model.env.theme() is .Light
-    if h.light != .Some(light) {
+    let t = h.model.env.colours()
+    let accent = vein.hex(t.accent)
+    if h.light != .Some(light) || h.accent != accent {
         h.light = .Some(light)
+        h.accent = accent
         let m = vein.Message.new("look")
         m.add(if light { "light" } else { "dark" })
+        m.add("${vein.hex(t.text)}")
+        m.add("$accent")
+        m.add("${vein.hex(t.muted)}")
         h.model.env.calls.push(move m)
     }
     let out: Vec<u8> = []
@@ -56,6 +65,12 @@ pub fn Host.calls(mut h: Host) -> Vec<u8> {
 pub fn on(mut s: app.State, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
     app.on(mut s, move msg, mut cmds)
     move cmds
+}
+
+/// Blood's Android view draws in two steps, which only take an app of this shape. They never use `on`.
+impl ui.App<app.Msg> for Host {
+    fn draw(h: Host, mut v: ui.View<app.Msg>) { app.draw(h.model, mut v) }
+    fn on(mut h: Host, msg: app.Msg, mut cmds: ui.Cmds<app.Msg>) { app.on(mut h.model, move msg.clone(), mut cmds) }
 }
 
 /// Takes a raw event from the platform and returns the ones to route now. Scrolls wait for the next
