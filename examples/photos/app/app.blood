@@ -1,0 +1,114 @@
+/// A gallery of photos from picsum.photos. It shows how pictures from the internet and from the app's own
+/// `assets` folder get on the screen.
+namespace app
+
+pub enum Msg {
+    Open(str)
+    Retry
+    Vein(vein.Event)
+}
+
+/// A photo, as the server describes it.
+@derive(std.Json)
+pub struct Photo { id: str, author: str, width: u32, height: u32 }
+
+pub struct State {
+    env: vein.Env
+    photos: Vec<Photo> = []
+}
+
+/// The space between photos, and the smallest width a photo gets, in points.
+const GAP: f32 = 4.0
+const SMALL: f32 = 116.0
+
+pub fn State.new(move env: vein.Env) -> State {
+    env.accent = .Some(ui.Color.from_rgb(0x6366f1, 1.0))
+    env.get("photos", "https://picsum.photos/v2/list?limit=100")
+    State { env: move env }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Open(id) => s.env.open("photo/$id")
+        .Retry => s.env.get("photos", "https://picsum.photos/v2/list?limit=100")
+        .Vein(e) => {
+            s.env.on(e)
+            if e.answers("photos") { s.photos = s.env.json<Vec<Photo>>("photos") ?? [] }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = s.env.colours()
+    let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
+            match page.part(0) {
+                "photo" => photo(s, page, t, mut v)
+                _ => gallery(s, t, mut v)
+            }
+        }
+    }
+}
+
+fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let head = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 12.0, right: 16.0, bottom: 12.0, left: 16.0 } })
+    let big = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    v.row("head", ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
+        vein.picture(mut v, s.env, "logo", vein.Picture { from: "logo.png", fit: .Inside, w: .Fixed(30.0), h: .Fixed(30.0) })
+        v.text("title", "Photos", big)
+    }
+    if s.photos.is_empty() {
+        let body = v.style(ui.Style { color: .Some(t.muted), pad: ui.Insets.all(16.0) })
+        v.col("body", ui.Box { gap: 12.0, style: body }) { mut v =>
+            if s.env.load("photos") is .Failed {
+                v.text_box("why", s.env.trouble("photos"), .Fill, .Hug, ui.StyleId.none())
+                vein.button(mut v, s.env, "retry", "Try again", .Quiet, .Retry)
+            } else { v.text("wait", "Loading...", ui.StyleId.none()) }
+        }
+        return
+    }
+    let wide = v.width()
+    let across = std.num.max(std.f32.floor((wide + GAP) / (SMALL + GAP)), 1.0)
+    let side = (wide - GAP * (across - 1.0)) / across
+    let n = across.to_u64()
+    vein.list(mut v, s.env, "photos", (s.photos.len() + n - 1) / n, side + GAP, |e| Msg.Vein(e)) { mut v, row =>
+        v.row_ix(row, ui.Box { h: .Fixed(side + GAP), gap: GAP }) { mut v =>
+            for i in row * n..std.num.min(row * n + n, s.photos.len()) {
+                let p = s.photos[i]
+                vein.picture(mut v, s.env, "photo$i", vein.Picture { from: thumb(p), label: "Photo by ${p.author}", w: .Fixed(side), h: .Fixed(side) })
+                v.on_click(.Open(p.id.clone()))
+            }
+        }
+    }
+}
+
+/// The server cuts a photo to any size.
+fn thumb(p: Photo) -> str { "https://picsum.photos/id/${p.id}/400/400" }
+
+/// One photo, as big as the page allows.
+fn photo(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
+    let id = page.part(1)
+    let found: Option<Photo> = .None
+    for p in s.photos { if p.id == id { found = .Some(p.clone()) } }
+    vein.header(mut v, s.env, page, if found is .Some(p) { p.author.clone() } else { "Photo" }, |e| Msg.Vein(e))
+    let .Some(p) = found else { return }
+    let body = v.style(ui.Style { pad: ui.Insets { top: 8.0, right: 16.0, bottom: s.env.bottom + 16.0, left: 16.0 } })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let wide = v.width() - 32.0
+    let shape = p.height.to_f32() / std.num.max(p.width.to_f32(), 1.0)
+    let high = std.num.min(wide * shape, v.height() - s.env.top - s.env.bottom - 130.0)
+    v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
+        v.stack("frame", ui.Box { h: .Fixed(high) }) { mut v =>
+            let from = "https://picsum.photos/id/${p.id}/1600/${std.f32.round(1600.0 * shape).to_u32()}"
+            vein.picture(mut v, s.env, "photo", vein.Picture { from, label: "Photo by ${p.author}", radius: 16.0 })
+            let edge = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+            v.col("over", ui.Box { h: .Fill, justify: .End, style: edge }) { mut v =>
+                let chip = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(0x000000, 0.55)), pad: ui.Insets.xy(12.0, 6.0) })
+                let white = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)) })
+                v.row("chip", ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v => v.text("size", "${p.width} x ${p.height}", white) }
+            }
+        }
+        v.text("author", "Photo by ${p.author}, from picsum.photos", muted)
+    }
+}

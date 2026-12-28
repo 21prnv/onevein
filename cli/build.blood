@@ -76,11 +76,20 @@ fn test_app() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } 
     say(blood([], ["test"])?.trim())
 }
 
+/// Copies the app's own files, such as pictures, into the folder `to`. Returns whether it has any.
+fn copy_assets(to: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.remove_tree("$to/assets") catch { e => fail about(e) }
+    if !is_there("assets") { return false }
+    copy_all("assets", "$to/assets")?
+    true
+}
+
 fn Project.build_mac(p: Project) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let app = "build/mac/${p.name}.app"
     new_folder("$app/Contents/MacOS")?
     let _ = blood([], ["build", "mac.main", "-o", "$app/Contents/MacOS/App"])?
     p.fill_file("platforms/mac/Info.plist", "$app/Contents/Info.plist")?
+    let _ = copy_assets("$app/Contents/Resources")?
     call("codesign", ["-s", "-", "--force", app.clone()])?
     app
 }
@@ -102,6 +111,7 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     copy("$FRAMEWORK/web/window.js", "$out/window.js")?
     copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
     p.fill_file("platforms/web/index.html", "$out/index.html")?
+    let _ = copy_assets(out)?
     out
 }
 
@@ -124,6 +134,7 @@ fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     }
     call("xcrun", args)?
     p.fill_file("platforms/ios/Info.plist", "$app/Info.plist")?
+    let _ = copy_assets(app)?
     call("codesign", ["-s", "-", "--force", app.clone()])?
     app
 }
@@ -161,7 +172,9 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
 
     p.fill_file("platforms/android/AndroidManifest.xml", "$work/AndroidManifest.xml")?
     call("$tools/aapt2", ["link", "-o", "$work/base.apk", "--manifest", "$work/AndroidManifest.xml", "-I", jar])?
-    call("$java/bin/jar", ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"])?
+    let pack: Vec<str> = ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"]
+    if copy_assets("$work/apk")? { for part in ["-C", "$work/apk", "assets"] { pack.push(part.clone()) } }
+    call("$java/bin/jar", pack)?
     call("$tools/zipalign", ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
     call("env", ["JAVA_HOME=$java", "$tools/apksigner", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
     apk

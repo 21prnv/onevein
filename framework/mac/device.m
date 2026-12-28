@@ -3,6 +3,8 @@
 // A message is a name with some parts: how many parts, then the length and the bytes of each, as in
 // framework/vein/wire.blood. Everything here runs on the main thread, except `tell`.
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
@@ -145,6 +147,113 @@ static void ask(NSArray<NSData *> *parts) {
     [task resume];
 }
 
+/// The pictures that still load, by their number.
+static NSMutableDictionary<NSString *, NSURLSessionTask *> *wanted;
+
+/// Pictures stay on the disk for as long as the server says, up to 200 MB.
+static NSURLSession *pictures(void) {
+    static NSURLSession *one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *how = NSURLSessionConfiguration.defaultSessionConfiguration;
+        how.timeoutIntervalForRequest = PATIENCE;
+        how.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+        how.HTTPShouldSetCookies = NO;
+        NSURL *folder = [[NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject
+            URLByAppendingPathComponent:[NSString stringWithFormat:@"%@/pictures", NSBundle.mainBundle.bundleIdentifier ?: @"onevein"]];
+        how.URLCache = [[NSURLCache alloc] initWithMemoryCapacity:8 << 20 diskCapacity:200 << 20 directoryURL:folder];
+        wanted = [NSMutableDictionary dictionary];
+        one = [NSURLSession sessionWithConfiguration:how];
+    });
+    return one;
+}
+
+/// Decodes a picture and fits it in `*w` x `*h` pixels, or cuts it to them. A smaller picture keeps its
+/// size, and makes `*w` and `*h` smaller. Returns red, green, blue and alpha, or nil.
+static NSData *cut(NSData *file, size_t *w, size_t *h, BOOL inside) {
+    if (!file.length) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)file, NULL);
+    if (!source) return nil;
+    NSDictionary *about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    double wide = [about[(id)kCGImagePropertyPixelWidth] doubleValue], high = [about[(id)kCGImagePropertyPixelHeight] doubleValue];
+    // A camera can store a picture on its side.
+    if ([about[(id)kCGImagePropertyOrientation] intValue] >= 5) { double t = wide; wide = high; high = t; }
+    if (wide < 1 || high < 1) { CFRelease(source); return nil; }
+    double k = inside ? MIN(*w / wide, *h / high) : MAX(*w / wide, *h / high);
+    if (k > 1) {
+        *w = MAX(1, round(*w / k));
+        *h = MAX(1, round(*h / k));
+        k = 1;
+    }
+    CGImageRef small = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)@{
+        (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (id)kCGImageSourceThumbnailMaxPixelSize: @(ceil(MAX(wide, high) * k)),
+    });
+    CFRelease(source);
+    if (!small) return nil;
+    NSMutableData *out = [NSMutableData dataWithLength:*w * *h * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef page = CGBitmapContextCreate(out.mutableBytes, *w, *h, 8, *w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(small);
+    if (page) {
+        CGContextSetInterpolationQuality(page, kCGInterpolationHigh);
+        CGContextDrawImage(page, CGRectMake((*w - wide * k) / 2, (*h - high * k) / 2, wide * k, high * k), small);
+        CGContextRelease(page);
+    }
+    CGImageRelease(small);
+    // The renderer wants colours that are not dimmed by their alpha.
+    if (inside || !(alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipLast || alpha == kCGImageAlphaNoneSkipFirst)) {
+        uint8_t *p = out.mutableBytes;
+        for (size_t i = 0; i < *w * *h; i++, p += 4) {
+            if (p[3] == 0 || p[3] == 255) continue;
+            for (int c = 0; c < 3; c++) p[c] = (uint8_t)MIN(255, (p[c] * 255 + p[3] / 2) / p[3]);
+        }
+    }
+    return page ? out : nil;
+}
+
+/// Loads a picture for the app. Its parts are its number, where it comes from, its size in points and how
+/// it fits.
+static void picture(NSArray<NSData *> *parts) {
+    NSString *n = text(parts, 1), *from = text(parts, 2);
+#if TARGET_OS_IPHONE
+    double scale = MIN(UIScreen.mainScreen.scale, 3);
+#else
+    double scale = NSScreen.mainScreen.backingScaleFactor ?: 2;
+#endif
+    size_t w = MIN(8192, ceil(text(parts, 3).doubleValue * scale)), h = MIN(8192, ceil(text(parts, 4).doubleValue * scale));
+    BOOL inside = [text(parts, 5) isEqualToString:@"inside"];
+    void (^show)(NSData *) = ^(NSData *file) {
+        size_t wide = w, high = h;
+        NSData *pixels = cut(file, &wide, &high, inside);
+        if (file && !pixels) NSLog(@"OneVein: %@ is not a picture this device can read", from);
+        tell(@[@"picture", n, @(pixels ? wide : 0).stringValue, @(high).stringValue, pixels ?: NSData.data]);
+    };
+    if ([from hasPrefix:@"https://"] || [from hasPrefix:@"http://"]) {
+        NSURLSession *line = pictures();
+        NSURL *url = [NSURL URLWithString:from];
+        if (!url) { show(nil); return; }
+        NSURLSessionTask *task = [line dataTaskWithURL:url completionHandler:^(NSData *file, NSURLResponse *answer, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [wanted removeObjectForKey:n]; });
+            if (error.code == NSURLErrorCancelled) return;
+            NSInteger status = error ? 0 : ((NSHTTPURLResponse *)answer).statusCode;
+            BOOL good = status >= 200 && status < 300;
+            if (!good) NSLog(@"OneVein: no picture from %@: %@", url.host, error.localizedDescription ?: @(status));
+            show(good ? file : nil);
+        }];
+        wanted[n] = task;
+        [task resume];
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:[@"assets" stringByAppendingPathComponent:from]];
+        NSData *file = [from containsString:@".."] ? nil : [NSData dataWithContentsOfFile:path];
+        if (!file) NSLog(@"OneVein: there is no %@ in the app's assets folder", from);
+        show(file);
+    });
+}
+
 void onevein_look_changed(void) { tell(look()); }
 
 static uint64_t copy(NSData *from, uint8_t *out, size_t room) {
@@ -188,6 +297,10 @@ static void handle(NSArray<NSData *> *parts) {
         ask(parts);
     } else if ([name isEqualToString:@"stop"]) {
         [asked[text(parts, 1)] cancel];
+    } else if ([name isEqualToString:@"picture"]) {
+        picture(parts);
+    } else if ([name isEqualToString:@"unwanted"]) {
+        [wanted[text(parts, 1)] cancel];
     }
 }
 

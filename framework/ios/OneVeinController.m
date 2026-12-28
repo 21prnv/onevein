@@ -103,6 +103,20 @@ uint64_t blood_ui_font_metrics(uint64_t h, float size_pt, uint64_t face, float *
     return 4;
 }
 
+/// Gives a picture to the renderer. `image` is 0 for a new one. Returns what the renderer calls it.
+uint64_t blood_ui_image(uint64_t h, uint64_t image, const uint8_t *rgba, uint64_t length, uint64_t wide, uint64_t high) {
+    BloodSurface *s = surface(h);
+    if (!s || !s.renderer || (image | wide | high) > UINT32_MAX) return 0;
+    return ui_metal_upload_image(s.renderer, (uint32_t)image, rgba, length, (uint32_t)wide, (uint32_t)high);
+}
+
+uint64_t blood_ui_image_release(uint64_t h, uint64_t image) {
+    BloodSurface *s = surface(h);
+    if (!s || !s.renderer || image > UINT32_MAX) return 0;
+    ui_metal_release_image(s.renderer, (uint32_t)image);
+    return 1;
+}
+
 uint64_t blood_ui_toggle_fullscreen(uint64_t h) { (void)h; return 0; }
 
 uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, const TriInst *tri, uint64_t nt,
@@ -115,9 +129,8 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
     bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     bool sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0uLL) && [NSThread isMainThread];
-    if (nm) NSLog(@"Blood iOS: image uploads unavailable");
     // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
-    if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height) {
+    if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height - s.covered) {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
         CGFloat rgba[] = {q[0].fill[0], q[0].fill[1], q[0].fill[2], 1};
         CGColorRef color = CGColorCreate(space, rgba);

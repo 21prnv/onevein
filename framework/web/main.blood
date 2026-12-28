@@ -24,6 +24,7 @@ pub fn tell_app(handle: u64, messages: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.host.model.env.hear(messages)
+    s.host.name_pictures()
     true
 }
 
@@ -63,7 +64,7 @@ pub fn step_surface(
         let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, app.draw, host.on)
         s.host.after(ev, s.surface.win.slab.ran.len() > 0)
         if i == last {
-            s.host.focus(mut s.surface.win)
+            s.host.settle(mut s.surface.win)
             if s.host.busy() { h.wakeup = .Now }
             return ui.web.write_header(h, mut header)
         }

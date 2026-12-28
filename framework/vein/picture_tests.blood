@@ -1,0 +1,97 @@
+namespace vein
+
+const CAT: str = "https://example.com/cat.jpg"
+
+fn text(from: str) -> Vec<u8> {
+    let out: Vec<u8> = [FILL]
+    for i in 0..from.len() { out.push(from.byte(i)) }
+    out
+}
+
+/// One frame with these boxes: number, address, width and height.
+fn frame(mut g: Gallery, boxes: [(u64, str, f32, f32)]) -> (Vec<Message>, bool) {
+    let calls: Vec<Message> = []
+    let again = false
+    g.begin()
+    for (id, from, w, h) in boxes { if g.see(id, text(from).view_of(), w, h, mut calls) { again = true } }
+    g.end(mut calls)
+    (move calls, again)
+}
+
+test "a picture is asked for once and then stays" {
+    let g = Gallery {}
+    let (calls, _) = frame(mut g, [(1, CAT, 100.2, 50.0)])
+    assert calls.len() == 1 && calls[0].text(0) == "picture" && calls[0].text(1) == "1" && calls[0].text(2) == CAT
+    assert calls[0].text(3) == "100" && calls[0].text(4) == "50" && calls[0].text(5) == "fill"
+    let (calls, again) = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    assert calls.is_empty() && !again && g.find(1, CAT, .Fill) == 0 && g.waits(1)
+    g.arrive(1, 7, 20_000)
+    assert g.find(1, CAT, .Fill) == 7 && !g.waits(1)
+    let (calls, again) = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    assert calls.is_empty() && again
+    // Off screen and back again.
+    let _ = frame(mut g, [])
+    assert g.spots.is_empty() && g.find(5, CAT, .Fill) == 7
+    let (calls, _) = frame(mut g, [(5, CAT, 100.0, 50.0)])
+    assert calls.is_empty()
+}
+
+test "nobody waits for a picture that left the screen" {
+    let g = Gallery {}
+    let _ = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    let (calls, _) = frame(mut g, [])
+    assert calls.len() == 1 && calls[0].text(0) == "unwanted" && calls[0].text(1) == "1" && g.prints.is_empty()
+}
+
+test "a failed picture is tried again when it comes back" {
+    let g = Gallery {}
+    let _ = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    g.arrive(1, 0, 0)
+    let (calls, _) = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    assert calls.is_empty()
+    let (calls, _) = frame(mut g, [])
+    assert calls.is_empty()
+    let (calls, _) = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    assert calls.len() == 1 && calls[0].text(1) == "2"
+}
+
+test "a new size is asked for when the box stops changing" {
+    let g = Gallery {}
+    let _ = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    g.arrive(1, 7, 20_000)
+    let _ = frame(mut g, [(1, CAT, 100.0, 50.0)])
+    let (calls, again) = frame(mut g, [(1, CAT, 120.0, 60.0)])
+    assert calls.is_empty() && again && g.find(1, CAT, .Fill) == 7
+    let (calls, _) = frame(mut g, [(1, CAT, 120.0, 60.0)])
+    assert calls.len() == 1 && calls[0].text(3) == "120"
+    // The old one fills in until then.
+    assert g.find(1, CAT, .Fill) == 7
+    g.arrive(2, 8, 30_000)
+    let _ = frame(mut g, [(1, CAT, 120.0, 60.0)])
+    assert g.find(1, CAT, .Fill) == 8
+}
+
+test "a row that gets another picture drops the old one" {
+    let g = Gallery {}
+    let _ = frame(mut g, [(1, CAT, 50.0, 50.0)])
+    g.arrive(1, 7, 10_000)
+    let _ = frame(mut g, [(1, CAT, 50.0, 50.0)])
+    let (calls, _) = frame(mut g, [(1, "dog.png", 50.0, 50.0)])
+    assert calls.len() == 1 && calls[0].text(2) == "dog.png" && g.find(1, "dog.png", .Fill) == 0
+}
+
+test "old pictures make room for new ones" {
+    let g = Gallery { room: 250 }
+    let _ = frame(mut g, [(1, "a", 5.0, 5.0)])
+    g.arrive(1, 11, 100)
+    let _ = frame(mut g, [(2, "b", 5.0, 5.0)])
+    g.arrive(2, 12, 100)
+    let _ = frame(mut g, [(3, "c", 5.0, 5.0)])
+    assert g.make_room(100) == [11u32]
+    g.arrive(3, 13, 100)
+    assert g.make_room(0).is_empty()
+    // What is on screen stays, even if there is too much of it.
+    let _ = frame(mut g, [(3, "c", 5.0, 5.0)])
+    assert g.make_room(1000) == [12u32]
+    assert g.find(3, "c", .Fill) == 13
+}
