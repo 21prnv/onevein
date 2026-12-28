@@ -217,6 +217,7 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Toggle(i) => {
             s.done[i] = !s.done[i]
             if s.done[i] { s.finished += 1 } else { s.finished -= 1 }
+            s.env.buzz(.Tap)
             if s.filter != 0 { refilter(mut s) }
             save_done(mut s)
         }

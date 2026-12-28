@@ -1,0 +1,18 @@
+namespace vein
+
+test "only links that are safe are opened" {
+    let e = Env {}
+    assert e.launch("https://example.com") && e.launch("HTTP://example.com") && e.launch("mailto:a@b.com") && e.launch("tel:123")
+    assert !e.launch("javascript:alert(1)") && !e.launch("file:///etc/passwd") && !e.launch("example.com") && !e.launch("")
+    assert e.calls.len() == 4 && e.calls[0].text(0) == "launch" && e.calls[0].text(1) == "https://example.com"
+}
+
+test "the device hears what to share, copy and buzz" {
+    let e = Env {}
+    e.share("Hello")
+    e.clip("there")
+    e.buzz(.Wrong)
+    assert e.calls[0].text(0) == "share" && e.calls[0].text(1) == "Hello"
+    assert e.calls[1].text(0) == "copy" && e.calls[1].text(1) == "there"
+    assert e.calls[2].text(0) == "buzz" && e.calls[2].text(1) == "Wrong"
+}

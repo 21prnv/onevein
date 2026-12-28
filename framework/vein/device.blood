@@ -1,0 +1,41 @@
+/// Small things a device does for an app: open a link, share, copy and buzz.
+namespace vein
+
+/// What a buzz says to the hand.
+@derive(Copy, Eq, Show)
+pub enum Feel {
+    /// Something moved or changed under the finger.
+    Tap
+    /// It worked.
+    Done
+    /// It did not work.
+    Wrong
+}
+
+/// The links `Env.launch` opens. An address from a server can then not do anything else.
+const LINKS: [str; 5] = ["https://", "http://", "mailto:", "tel:", "sms:"]
+
+/// Opens `link` outside of the app: a web page in the browser, `mailto:` in the mail app, and `tel:` or
+/// `sms:` in the phone's own apps. Returns false for any other link, and does nothing then.
+pub fn Env.launch(mut e: Env, link: str) -> bool {
+    let small = link.lower()
+    if !LINKS.any(|l| small.starts_with(l)) { return false }
+    e.tell("launch", link)
+    true
+}
+
+/// Offers the user the device's own ways to send `text`, which can also be a link. A browser that has
+/// none copies it.
+pub fn Env.share(mut e: Env, text: str) { e.tell("share", text) }
+
+/// Puts `text` on the clipboard.
+pub fn Env.clip(mut e: Env, text: str) { e.tell("copy", text) }
+
+/// Lets the user feel something. Devices that cannot do that, such as most computers, stay still.
+pub fn Env.buzz(mut e: Env, feel: Feel) { e.tell("buzz", match feel { .Tap => "Tap", .Done => "Done", .Wrong => "Wrong" }) }
+
+fn Env.tell(mut e: Env, name: str, what: str) {
+    let m = Message.new(name)
+    m.add(what)
+    e.calls.push(move m)
+}

@@ -206,6 +206,19 @@ JPEG, PNG, WebP and GIF work everywhere, but a GIF doesn't move. A picture that 
 box and a note in the log, and is tried again the next time it comes on screen. `examples/photos` is a
 gallery of 100 photos.
 
+## What the device can do
+
+```blood
+let _ = s.env.launch("https://example.com")  // or mailto:, tel: and sms:
+s.env.share("https://example.com")           // the device's own share menu
+s.env.clip("Some text")                      // puts it on the clipboard
+s.env.buzz(.Done)                            // a short vibration: .Tap, .Done or .Wrong
+```
+
+`launch` returns false for any other kind of link, so an address from a server cannot do harm. A browser
+without a share menu copies the text instead, and says so. Vibration works on phones, on a Mac with a finger
+on its trackpad, and on the web only in some Android browsers.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -248,7 +261,7 @@ nothing was compared with Flutter.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
-- Not started: camera and other phone features.
+- Not started: camera, location and notifications.
 
 ## License
 
