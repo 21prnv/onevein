@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import "photo.h"
 #include <TargetConditionals.h>
 #include <fcntl.h>
 #include <objc/runtime.h>
@@ -125,7 +126,8 @@ static NSString *why(NSError *error) {
     }
 }
 
-/// Sends a request. Its parts are its number, method, address and body, then names and values of headers.
+/// Sends a request. Its parts are its number, method, address and body, the name of a photo to send in place
+/// of the body, then names and values of headers.
 static void ask(NSArray<NSData *> *parts) {
     NSString *n = text(parts, 1), *method = text(parts, 2);
     NSURL *url = [NSURL URLWithString:text(parts, 3)];
@@ -136,14 +138,21 @@ static void ask(NSArray<NSData *> *parts) {
     }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = method;
-    if (parts[4].length && ![method isEqualToString:@"GET"]) request.HTTPBody = parts[4];
-    for (NSUInteger i = 5; i + 1 < parts.count; i += 2) [request setValue:text(parts, i + 1) forHTTPHeaderField:text(parts, i)];
-    NSURLSessionTask *task = [session() dataTaskWithRequest:request completionHandler:^(NSData *body, NSURLResponse *answer, NSError *error) {
+    NSData *body = parts[4];
+    NSString *photo = text(parts, 5);
+    if (photo.length) {
+        NSURL *file = onevein_photo_file(photo);
+        body = file ? [NSData dataWithContentsOfURL:file] : nil;
+        if (!body) { tell(@[@"answer", n, @"0", @"no photo", @""]); return; }
+    }
+    if (body.length && ![method isEqualToString:@"GET"]) request.HTTPBody = body;
+    for (NSUInteger i = 6; i + 1 < parts.count; i += 2) [request setValue:text(parts, i + 1) forHTTPHeaderField:text(parts, i)];
+    NSURLSessionTask *task = [session() dataTaskWithRequest:request completionHandler:^(NSData *back, NSURLResponse *answer, NSError *error) {
         [asked removeObjectForKey:n];
         if (error.code == NSURLErrorCancelled) return;
         if (error) NSLog(@"OneVein: no answer from %@: %@", url.host, error.localizedDescription);
         NSInteger status = error ? 0 : ((NSHTTPURLResponse *)answer).statusCode;
-        tell(@[@"answer", n, @(status).stringValue, error ? why(error) : @"", error || !body ? NSData.data : body]);
+        tell(@[@"answer", n, @(status).stringValue, error ? why(error) : @"", error || !back ? NSData.data : back]);
     }];
     asked[n] = task;
     [task resume];
@@ -250,8 +259,9 @@ static void picture(NSArray<NSData *> *parts) {
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:[@"assets" stringByAppendingPathComponent:from]];
-        NSData *file = [from containsString:@".."] ? nil : [NSData dataWithContentsOfFile:path];
-        if (!file) NSLog(@"OneVein: there is no %@ in the app's assets folder", from);
+        NSURL *photo = onevein_photo_file(from);
+        NSData *file = photo ? [NSData dataWithContentsOfURL:photo] : [from containsString:@".."] ? nil : [NSData dataWithContentsOfFile:path];
+        if (!file) NSLog(photo ? @"OneVein: %@ is not there any more" : @"OneVein: there is no %@ in the app's assets folder", from);
         show(file);
     });
 }
@@ -450,6 +460,16 @@ static void buzz(NSString *feel) {
 #endif
 }
 
+/// Lets the user take or pick a photo. Its parts are the number of the question, and "camera" or "library".
+static void photo(NSArray<NSData *> *parts) {
+    NSString *n = text(parts, 1);
+    id over = nil;
+#if TARGET_OS_IPHONE
+    over = front();
+#endif
+    onevein_photo(text(parts, 2), over, ^(NSString *name, NSString *why) { tell(@[@"picked", n, name ? @"200" : @"0", why, name ?: @""]); });
+}
+
 static void handle(NSArray<NSData *> *parts) {
     NSString *name = text(parts, 0);
     if ([name isEqualToString:@"look"]) {
@@ -460,7 +480,7 @@ static void handle(NSArray<NSData *> *parts) {
         keep(text(parts, 1), text(parts, 2));
     } else if ([name isEqualToString:@"forget"]) {
         keep(text(parts, 1), nil);
-    } else if ([name isEqualToString:@"ask"] && parts.count > 4) {
+    } else if ([name isEqualToString:@"ask"] && parts.count > 5) {
         ask(parts);
     } else if ([name isEqualToString:@"stop"]) {
         [asked[text(parts, 1)] cancel];
@@ -478,6 +498,11 @@ static void handle(NSArray<NSData *> *parts) {
         clip(text(parts, 1));
     } else if ([name isEqualToString:@"buzz"]) {
         buzz(text(parts, 1));
+    } else if ([name isEqualToString:@"photo"]) {
+        photo(parts);
+    } else if ([name isEqualToString:@"discard"]) {
+        NSURL *file = onevein_photo_file(text(parts, 1));
+        if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
     } else if ([name isEqualToString:@"note"]) {
         NSLog(@"OneVein: %@", text(parts, 1));
     }

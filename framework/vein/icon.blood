@@ -2,7 +2,7 @@ namespace vein
 
 /// The icons OneVein draws itself, so they look the same everywhere.
 @derive(Copy, Eq, Show)
-pub enum Icon { Chevron, Arrow, Close, Check, Plus, Search, Home, List, Gear, Person, Bell, More }
+pub enum Icon { Chevron, Arrow, Close, Check, Plus, Search, Home, List, Gear, Person, Bell, Camera, Trash, More }
 
 const ROUND: f32 = 6.2831855
 
@@ -40,6 +40,15 @@ pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, ink: ui.C
                 c.arc(spot(12.0, 10.0, k), 6.0 * k, ROUND / 2.0, ROUND, pen)
                 path(mut c, [6, 10, 6, 15, 4, 18, 20, 18, 18, 15, 18, 10], k, pen)
                 path(mut c, [11, 21, 13, 21], k, pen)
+            }
+            .Camera => {
+                path(mut c, [3, 8, 8, 8, 10, 5, 14, 5, 16, 8, 21, 8, 21, 19, 3, 19, 3, 8], k, pen)
+                round(mut c, 12.0, 13.0, 3.5, k, pen)
+            }
+            .Trash => {
+                path(mut c, [4, 7, 20, 7], k, pen)
+                path(mut c, [9, 7, 9, 4, 15, 4, 15, 7], k, pen)
+                path(mut c, [6, 7, 7, 20, 17, 20, 18, 7], k, pen)
             }
             .More => for x in [5i32, 12, 19] { round(mut c, x.to_f32(), 12.0, 0.8, k, pen) }
         }

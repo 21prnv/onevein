@@ -1,0 +1,61 @@
+namespace vein
+
+/// What the device says when the user is done.
+fn say(mut e: Env, n: u32, status: u32, why: str, name: str) {
+    let m = Message.new("picked")
+    m.add("$n")
+    m.add("$status")
+    m.add(why)
+    m.add(name)
+    e.hear(m.pack().view_of())
+}
+
+test "a photo comes in under the app's own name for it" {
+    let e = Env {}
+    e.photo("me", .Camera)
+    assert e.calls[0].text(0) == "photo" && e.calls[0].text(1) == "1" && e.calls[0].text(2) == "camera"
+    assert e.picked("me") is .None && e.load("me") is .Waiting
+    say(mut e, 1, 200, "", "photo:a.jpg")
+    assert e.picked("me") == .Some("photo:a.jpg") && e.answered.len() == 1
+}
+
+test "a user who changes their mind did nothing wrong" {
+    let e = Env {}
+    e.photo("me", .Library)
+    say(mut e, 1, 0, "cancelled", "")
+    assert e.picked("me") is .None && e.trouble("me") == "" && e.load("me") is .Idle && e.answered.len() == 1
+}
+
+test "the user reads why there is no photo" {
+    let e = Env {}
+    e.photo("me", .Camera)
+    say(mut e, 1, 0, "no camera", "")
+    assert e.picked("me") is .None && e.trouble("me").contains("no camera")
+    e.photo("me", .Camera)
+    say(mut e, 2, 0, "denied", "")
+    assert e.trouble("me").contains("settings")
+}
+
+test "a photo nobody waits for any more is not kept" {
+    let e = Env {}
+    e.photo("me", .Library)
+    e.photo("me", .Library)
+    e.calls.clear()
+    say(mut e, 1, 200, "", "photo:old.jpg")
+    assert e.picked("me") is .None && e.calls.len() == 1 && e.calls[0].text(0) == "discard" && e.calls[0].text(1) == "photo:old.jpg"
+    say(mut e, 2, 200, "", "photo:new.jpg")
+    assert e.picked("me") == .Some("photo:new.jpg")
+    e.calls.clear()
+    e.discard("logo.png")
+    assert e.calls.len() == 0
+}
+
+test "a photo goes to a server as it is" {
+    let e = Env {}
+    e.ask("send", Ask { url: "https://example.com/me", method: "PUT", photo: "photo:a.jpg" })
+    let m = e.calls[0].clone()
+    assert m.text(4) == "" && m.text(5) == "photo:a.jpg" && m.text(6) == "Content-Type" && m.text(7) == "image/jpeg"
+    e.ask("send", Ask { url: "https://example.com/me", method: "PUT", photo: "photo:a.jpg", headers: [("content-type", "image/x")] })
+    let last = e.calls.len() - 1
+    assert e.calls[last].text(6) == "content-type" && e.calls[last].text(8) == ""
+}

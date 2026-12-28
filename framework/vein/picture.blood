@@ -15,7 +15,8 @@ pub enum Fit {
 }
 
 pub struct Picture {
-    /// An address such as "https://example.com/cat.jpg", or the name of a file in `assets`.
+    /// An address such as "https://example.com/cat.jpg", the name of a file in `assets`, or a photo that
+    /// `Env.picked` gave.
     from: str
     /// What it shows, for screen readers. Leave it empty if the picture is only decoration.
     label: str = ""

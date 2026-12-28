@@ -4,6 +4,7 @@
 import { QUAD_OVERLAY } from './abi.js'
 import { decodeHalf } from './render.js'
 import { openWindow as open } from './blood_window.js'
+import * as photos from './photo.js'
 export * from './blood_window.js'
 
 const DOWN_MOVE_UP = [4, 3, 5]
@@ -147,16 +148,22 @@ const PATIENCE = 30_000
 /// What stops the requests that still run, by their number.
 const asked = new Map()
 
-/// Sends a request. The browser only lets a page read answers of servers that allow it (CORS).
-async function ask(app, n, method, url, body, headers) {
+/// Sends a request, with a photo in place of `body` if there is the name of one. The browser only lets a page
+/// read answers of servers that allow it (CORS).
+async function ask(app, n, method, url, body, photo, headers) {
   const stop = new AbortController()
   asked.set(n, stop)
   let slow = false
   const clock = setTimeout(() => { slow = true; stop.abort() }, PATIENCE)
   let answer
   try {
+    if (photo) body = await photos.find(photo)
+    if (!body) {
+      clearTimeout(clock)
+      return tell(app, pack('answer', n, '0', 'no photo', ''))
+    }
     const got = await fetch(url, {
-      method, headers, body: method === 'GET' || !body.length ? undefined : body,
+      method, headers, body: method === 'GET' || !(body.length || body.size) ? undefined : body,
       signal: stop.signal, credentials: 'omit', cache: 'no-store',
     })
     clearTimeout(clock)
@@ -180,8 +187,9 @@ async function picture(app, n, from, w, h, inside) {
   pictures.set(n, null)
   let got = null
   try {
-    image.src = /^https?:/.test(from) ? from : new URL('assets/' + from, import.meta.url).href
-    await image.decode()
+    const own = photos.isPhoto(from) ? URL.createObjectURL(await photos.find(from) ?? new Blob()) : ''
+    image.src = own || (/^https?:/.test(from) ? from : new URL('assets/' + from, import.meta.url).href)
+    try { await image.decode() } finally { URL.revokeObjectURL(own) }
     const { naturalWidth: wide, naturalHeight: high } = image
     const scale = Math.min(devicePixelRatio, 3)
     const k = (inside ? Math.min : Math.max)(w / wide, h / high)
@@ -288,8 +296,8 @@ function handle(app, parts) {
   const text = i => new TextDecoder().decode(parts[i])
   if (text(0) === 'ask') {
     const headers = []
-    for (let i = 5; i + 1 < parts.length; i += 2) headers.push([text(i), text(i + 1)])
-    ask(app, text(1), text(2), text(3), parts[4], headers)
+    for (let i = 6; i + 1 < parts.length; i += 2) headers.push([text(i), text(i + 1)])
+    ask(app, text(1), text(2), text(3), parts[4], text(5), headers)
   }
   if (text(0) === 'picture') picture(app, Number(text(1)), text(2), Number(text(3)), Number(text(4)), text(5) === 'inside')
   if (text(0) === 'unwanted') drop(Number(text(1)))
@@ -297,6 +305,10 @@ function handle(app, parts) {
   if (text(0) === 'share') share(text(1))
   if (text(0) === 'copy') copy(text(1))
   if (text(0) === 'buzz') navigator.vibrate?.(FEELS[text(1)])
+  if (text(0) === 'photo') {
+    photos.ask(text(2) === 'camera').then(({ name, why }) => tell(app, pack('picked', text(1), name ? '200' : '0', why ?? '', name ?? '')))
+  }
+  if (text(0) === 'discard') photos.discard(text(1))
   if (text(0) === 'note') console.info('OneVein:', text(1))
   if (text(0) === 'state') {
     sessionStorage.setItem(BEFORE, text(1))

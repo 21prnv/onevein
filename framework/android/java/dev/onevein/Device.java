@@ -29,6 +29,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -108,6 +109,8 @@ final class Device {
             case "share": share(text(parts, 1)); break;
             case "copy": activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text(parts, 1))); break;
             case "buzz": buzz(text(parts, 1)); break;
+            case "photo": Photo.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("camera")); break;
+            case "discard": discard(text(parts, 1)); break;
             case "state": Live.leave(activity, parts.get(1)); break;
             case "note": Log.i("OneVein", text(parts, 1)); break;
             case "unwanted": wanted.remove(text(parts, 1)); break;
@@ -130,6 +133,11 @@ final class Device {
         start(Intent.createChooser(send, null));
     }
 
+    private static void discard(String photo) {
+        File file = Photo.file(activity, photo);
+        if (file != null) file.delete();
+    }
+
     /** {@code feel} is a name of {@code vein.Feel}. */
     private static void buzz(String feel) {
         boolean named = Build.VERSION.SDK_INT >= 30;
@@ -147,7 +155,10 @@ final class Device {
     private static final Map<String, HttpURLConnection> asked = new ConcurrentHashMap<>();
     private static final ExecutorService workers = Executors.newCachedThreadPool();
 
-    /** Sends a request. Its parts are its number, method, address and body, then names and values of headers. */
+    /**
+     * Sends a request. Its parts are its number, method, address and body, the name of a photo to send in place
+     * of the body, then names and values of headers.
+     */
     private static void ask(List<byte[]> parts) {
         String n = text(parts, 1);
         String url = text(parts, 3);
@@ -163,12 +174,13 @@ final class Device {
         line.setConnectTimeout(PATIENCE);
         line.setReadTimeout(PATIENCE);
         line.setUseCaches(false);
-        for (int i = 5; i + 1 < parts.size(); i += 2) line.setRequestProperty(text(parts, i), text(parts, i + 1));
+        for (int i = 6; i + 1 < parts.size(); i += 2) line.setRequestProperty(text(parts, i), text(parts, i + 1));
         asked.put(n, line);
         workers.execute(() -> {
             byte[] answer;
             try {
-                byte[] body = parts.get(4);
+                File photo = Photo.file(activity, text(parts, 5));
+                byte[] body = photo == null ? parts.get(4) : Files.readAllBytes(photo.toPath());
                 if (body.length > 0 && !text(parts, 2).equals("GET")) {
                     line.setDoOutput(true);
                     line.setFixedLengthStreamingMode(body.length);
@@ -177,6 +189,8 @@ final class Device {
                 int status = line.getResponseCode();
                 InputStream in = status < 400 ? line.getInputStream() : line.getErrorStream();
                 answer = pack("answer", n, String.valueOf(status), "", in == null ? new byte[0] : all(in));
+            } catch (NoSuchFileException e) {
+                answer = pack("answer", n, "0", "no photo", "");
             } catch (IOException | RuntimeException e) {
                 if (asked.containsKey(n)) Log.w("OneVein", "No answer from " + line.getURL().getHost(), e);
                 answer = pack("answer", n, "0", e instanceof SocketTimeoutException ? "slow" : online() ? "" : "offline", "");
@@ -226,8 +240,10 @@ final class Device {
         });
     }
 
-    /** A file from the app's assets folder. */
+    /** A photo the app keeps, or a file from its assets folder. */
     private static byte[] own(String name) throws IOException {
+        File photo = Photo.file(activity, name);
+        if (photo != null) return Files.readAllBytes(photo.toPath());
         File changed = Live.asset(name);
         return changed != null ? Files.readAllBytes(changed.toPath()) : all(activity.getAssets().open(name));
     }

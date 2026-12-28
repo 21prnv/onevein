@@ -1,5 +1,5 @@
 /// A gallery of photos from picsum.photos. It shows how pictures from the internet and from the app's own
-/// `assets` folder get on the screen.
+/// `assets` folder get on the screen, and how the user adds their own.
 namespace app
 
 pub enum Msg {
@@ -8,6 +8,9 @@ pub enum Msg {
     Share(str)
     Copy(str)
     Web(str)
+    Add(vein.Source)
+    OpenOwn(str)
+    Remove(str)
     Vein(vein.Event)
 }
 
@@ -19,6 +22,8 @@ pub struct Photo { id: str, author: str, width: u32, height: u32, url: str = "" 
 pub struct State {
     env: vein.Env
     photos: Vec<Photo> = []
+    /// The user's own photos, the newest first.
+    own: Vec<str> = []
 }
 
 /// The space between photos, and the smallest width a photo gets, in points.
@@ -28,7 +33,14 @@ const SMALL: f32 = 116.0
 pub fn State.new(move env: vein.Env) -> State {
     env.accent = .Some(ui.Color.from_rgb(0x6366f1, 1.0))
     env.get("photos", "https://picsum.photos/v2/list?limit=100")
-    State { env: move env }
+    let own = std.json.decode<Vec<str>>(env.saved("own") ?? "[]") catch { _ => [] }
+    State { env: move env, own: move own }
+}
+
+/// Keeps the list of own photos for the next time.
+fn State.keep(mut s: State) {
+    let all = std.json.encode(s.own)
+    s.env.save("own", all)
 }
 
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
@@ -38,8 +50,20 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         .Share(link) => s.env.share(link)
         .Copy(link) => { s.env.clip(link); s.env.buzz(.Done) }
         .Web(link) => { let _ = s.env.launch(link) }
+        .Add(from) => s.env.photo("new", from)
+        .OpenOwn(photo) => s.env.open("own/$photo")
+        .Remove(photo) => {
+            s.own.retain(|p| p != photo)
+            s.keep()
+            s.env.discard(photo)
+            let _ = s.env.back()
+        }
         .Vein(e) => {
             s.env.on(e)
+            if e.answers("new") && s.env.picked("new") is .Some(photo) {
+                let _ = s.own.insert(0, photo.clone()) catch { _ => () }
+                s.keep()
+            }
             if e.answers("photos") { s.photos = s.env.json<Vec<Photo>>("photos") ?? [] }
         }
     }
@@ -52,6 +76,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
             match page.part(0) {
                 "photo" => photo(s, page, t, mut v)
+                "own" => own(s, page, t, mut v)
                 _ => gallery(s, t, mut v)
             }
         }
@@ -63,9 +88,16 @@ fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let big = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
     v.row("head", ui.Box { gap: 10.0, align: .Center, style: head }) { mut v =>
         vein.picture(mut v, s.env, "logo", vein.Picture { from: "logo.png", fit: .Inside, w: .Fixed(30.0), h: .Fixed(30.0) })
-        v.text("title", "Photos", big)
+        v.text_box("title", "Photos", .Fill, .Hug, big)
+        round(s, "camera", .Camera, "Take a photo", .Add(.Camera), mut v)
+        round(s, "add", .Plus, "Add a photo", .Add(.Library), mut v)
     }
-    if s.photos.is_empty() {
+    let trouble = s.env.trouble("new")
+    if !trouble.is_empty() {
+        v.text_box("trouble", trouble, .Fill, .Hug, v.style(ui.Style { color: .Some(t.muted), pad: ui.Insets.xy(16.0, 8.0) }))
+    }
+    let all = s.own.len() + s.photos.len()
+    if all == 0 {
         let body = v.style(ui.Style { color: .Some(t.muted), pad: ui.Insets.all(16.0) })
         v.col("body", ui.Box { gap: 12.0, style: body }) { mut v =>
             if s.env.load("photos") is .Failed {
@@ -79,14 +111,41 @@ fn gallery(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let across = std.num.max(std.f32.floor((wide + GAP) / (SMALL + GAP)), 1.0)
     let side = (wide - GAP * (across - 1.0)) / across
     let n = across.to_u64()
-    vein.list(mut v, s.env, "photos", (s.photos.len() + n - 1) / n, side + GAP, |e| Msg.Vein(e)) { mut v, row =>
+    vein.list(mut v, s.env, "photos", (all + n - 1) / n, side + GAP, |e| Msg.Vein(e)) { mut v, row =>
         v.row_ix(row, ui.Box { h: .Fixed(side + GAP), gap: GAP }) { mut v =>
-            for i in row * n..std.num.min(row * n + n, s.photos.len()) {
-                let p = s.photos[i]
+            for i in row * n..std.num.min(row * n + n, all) {
+                if i < s.own.len() {
+                    vein.picture(mut v, s.env, "photo$i", vein.Picture { from: s.own[i].clone(), label: "Your photo", w: .Fixed(side), h: .Fixed(side) })
+                    v.on_click(.OpenOwn(s.own[i].clone()))
+                    continue
+                }
+                let p = s.photos[i - s.own.len()]
                 vein.picture(mut v, s.env, "photo$i", vein.Picture { from: thumb(p), label: "Photo by ${p.author}", w: .Fixed(side), h: .Fixed(side) })
                 v.on_click(.Open(p.id.clone()))
             }
         }
+    }
+}
+
+/// A round button with an icon.
+fn round(s: State, key: str, icon: vein.Icon, label: str, move press: Msg, mut v: ui.View<Msg>) {
+    let t = s.env.colours()
+    let look = v.style(ui.Style { corners: .Capsule, bg: .Some(t.surface), pressed_bg: .Some(t.border) })
+    v.col(key, ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        vein.icon(mut v, "icon", icon, 22.0, t.text)
+    }
+    v.on_click(move press)
+    v.describe(0, label)
+}
+
+/// One of the user's own photos.
+fn own(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
+    let photo = page.part(1)
+    vein.header(mut v, s.env, page, "Your photo", |e| Msg.Vein(e))
+    let body = v.style(ui.Style { pad: ui.Insets { top: 8.0, right: 16.0, bottom: s.env.bottom + 16.0, left: 16.0 } })
+    v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
+        vein.picture(mut v, s.env, "photo", vein.Picture { from: photo.clone(), label: "Your photo", fit: .Inside })
+        vein.button(mut v, s.env, "remove", "Delete", .Quiet, .Remove(photo.clone()))
     }
 }
 

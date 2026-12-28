@@ -1,6 +1,7 @@
 package dev.onevein;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import org.bloodlang.ui.BloodView;
@@ -21,5 +22,11 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration now) {
         super.onConfigurationChanged(now);
         Device.changed(now);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        Photo.back(this, code, result, data);
     }
 }

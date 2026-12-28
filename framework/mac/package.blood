@@ -12,9 +12,9 @@ Package {
     ffi: Ffi {
         symbols: ["onevein_*"]
         macos: Link {
-            c_sources: ["device.m"]
+            c_sources: ["device.m", "photo.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation", "CoreGraphics", "ImageIO"]
+            frameworks: ["AppKit", "Foundation", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers"]
         }
     }
 }

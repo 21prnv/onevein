@@ -19,7 +19,7 @@ test "a request goes out and its answer comes back" {
     e.ask("pets", Ask { url: "https://example.com/pets", method: "POST", headers: [("X-Kind", "cat")], body: "{}" })
     assert e.load("pets") is .Waiting
     assert e.calls.len() == 1
-    let want = ["ask", "1", "POST", "https://example.com/pets", "{}", "X-Kind", "cat"]
+    let want = ["ask", "1", "POST", "https://example.com/pets", "{}", "", "X-Kind", "cat"]
     for i in 0..want.len() { assert e.calls[0].text(i) == want[i] }
 
     e.hear(reply(1, 200, "", "[{\"name\":\"Tom\",\"legs\":4,\"age\":3}]").view_of())
