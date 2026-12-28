@@ -38,7 +38,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = if s.light { ui.Theme.light() } else { ui.Theme.dark() }
     let kit = theme(s)
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: 20.0, left: 20.0 } })
+    let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: s.env.bottom + 20.0, left: 20.0 } })
     let big = v.style(ui.Style { font: ui.Font.aligned(64.0, ui.FACE_SEMIBOLD, .Center) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>

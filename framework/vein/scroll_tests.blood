@@ -6,7 +6,7 @@ fn env(platform: Platform) -> Env { Env { platform } }
 
 fn drag(phase: ui.ScrollPhase, glide: ui.ScrollPhase) -> ui.engine.HostEvent { scroll(phase, glide, 0.0, 0.0, 0) }
 
-fn move_list(mut e: Env, dy: f32) { e.on(.Scroll { id: ui.key("a").bits, dy, view: 500.0, most: 1000.0 }) }
+fn move_list(mut e: Env, dy: f32) { e.on(.Scroll { id: ui.key("a").bits, dy, view: 500.0, most: 1000.0, foot: 0.0 }) }
 
 test "a list stops at both ends" {
     let e = env(.Android)

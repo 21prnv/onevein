@@ -15,13 +15,15 @@ const THINGS: [str; 9] = [
 @derive(Copy, Eq)
 pub enum Msg {
     Toggle(u64)
+    /// Opens the page of a task.
+    Open(u64)
     Show(u64)
     Theme
     Vein(vein.Event)
 }
 
 pub struct State {
-    env: vein.Env = vein.Env {}
+    env: vein.Env
     /// One flag for each task.
     done: Vec<bool>
     /// The tasks the filter lets through, in order.
@@ -35,6 +37,7 @@ pub struct State {
 /// The first state, with every third task already done.
 pub fn State.new() -> State {
     State {
+        env: vein.Env.tabs(["tasks", "settings"])
         done: [i % 3 == 0 for i in 0..COUNT]
         rows: [i for i in 0..COUNT]
         finished: (COUNT + 2) / 3
@@ -58,43 +61,90 @@ fn keep(s: State, i: u64) -> bool {
 fn refilter(mut s: State) { s.rows = [i for i in 0..COUNT if keep(s, i)] }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = if s.light { ui.Theme.light() } else { ui.Theme.dark() }
-    let kit = theme(s)
+    let look = theme(s)
+    let t = vein.colours(look)
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        vein.pages(mut v, s.env, look, |e| Msg.Vein(e)) { mut v, move page =>
+            match page.part(0) {
+                "task" => task(s, page, t, mut v)
+                "settings" => settings(s, page, t, mut v)
+                _ => tasks(s, t, mut v)
+            }
+        }
+        let bar = [vein.Tab { name: "Tasks", icon: .List }, vein.Tab { name: "Settings", icon: .Gear }]
+        vein.tabs(mut v, s.env, bar, look, |e| Msg.Vein(e))
+    }
+}
+
+/// The first page: every task, and a filter.
+fn tasks(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
+    let kit = theme(s)
     let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: 16.0, left: 20.0 } })
     let big = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("head", ui.Box { gap: 14.0, style: pad }) { mut v =>
-            v.row("top", ui.Box { align: .Center }) { mut v =>
-                v.text("title", "Tasks", big)
-                v.space()
-                v.text("count", "${s.finished} of ${COUNT} done", muted)
-            }
-            ui.kit.segments(mut v, "filter", ["All", "Open", "Done"], s.filter, 260.0, kit, |i| Msg.Show(i))
-            ui.kit.switch(mut v, "light", "Light theme", s.light, .Theme, kit)
+    v.col("head", ui.Box { gap: 14.0, style: pad }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            v.text("title", "Tasks", big)
+            v.space()
+            v.text("count", "${s.finished} of ${COUNT} done", muted)
         }
-        ui.kit.divider_h(mut v, "line", kit)
-        list(s, t, mut v)
+        ui.kit.segments(mut v, "filter", ["All", "Open", "Done"], s.filter, 260.0, kit, |i| Msg.Show(i))
+    }
+    ui.kit.divider_h(mut v, "line", kit)
+    list(s, t, mut v)
+}
+
+/// The page of one task.
+fn task(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
+    let kit = theme(s)
+    // A link can ask for a task that does not exist.
+    let i = page.number(1) ?? COUNT
+    vein.header(mut v, s.env, page, if i < COUNT { "Task ${i + 1}" } else { "Task" }, kit, |e| Msg.Vein(e))
+    let body = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let big = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
+        if i >= COUNT { v.text("none", "There is no such task.", muted); return }
+        v.text_box("name", title(i), .Fill, .Hug, big)
+        v.text("state", if s.done[i] { "Done" } else { "Still open" }, muted)
+        v.space()
+        ui.kit.button(mut v, "toggle", if s.done[i] { "Open it again" } else { "Mark as done" },
+            ui.kit.ButtonStyle { kind: if s.done[i] { .Secondary } else { .Primary }, fill: true }, kit, .Toggle(i))
+    }
+}
+
+fn settings(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
+    let kit = theme(s)
+    vein.header(mut v, s.env, page, "Settings", kit, |e| Msg.Vein(e))
+    let body = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("body", ui.Box { gap: 16.0, style: body }) { mut v =>
+        ui.kit.switch(mut v, "light", "Light theme", s.light, .Theme, kit)
+        v.text("about", "${COUNT} tasks, drawn by OneVein.", muted)
     }
 }
 
 fn list(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let right = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Right) })
-    let line = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0) })
+    let line = v.style(ui.Style { pad: ui.Insets { top: 0.0, right: 20.0, bottom: 0.0, left: 8.0 }, pressed_bg: .Some(t.surface) })
     let ring = v.style(ui.Style { corners: .Capsule, border_w: 1.5, border: .Some(t.subtle) })
     let full = v.style(ui.Style { corners: .Capsule, bg: .Some(t.accent) })
     vein.list(mut v, s.env, "tasks", s.rows.len(), ROW, |e| Msg.Vein(e)) { mut v, n =>
         let i = s.rows[n]
-        v.row_ix(i, ui.Box { h: .Fixed(ROW), gap: 14.0, align: .Center, style: line }) { mut v =>
-            v.rect("dot", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: if s.done[i] { full } else { ring } })
+        v.row_ix(i, ui.Box { h: .Fixed(ROW), gap: 6.0, align: .Center, style: line }) { mut v =>
+            v.col("tick", ui.Box { w: .Fixed(44.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: if s.done[i] { full } else { ring } })
+            }
+            v.on_click(.Toggle(i))
+            v.describe(if s.done[i] { ui.CHECKED } else { 0 }, "Done")
             v.text("name", title(i), if s.done[i] { muted } else { ui.StyleId.none() })
             v.space()
             v.text_box("n", "${i + 1}", .Fixed(56.0), .Hug, right)
         }
-        v.on_click(.Toggle(i))
-        v.describe(if s.done[i] { ui.CHECKED } else { 0 }, title(i))
+        v.on_click(.Open(i))
+        v.describe(0, title(i))
     }
 }
 
@@ -105,6 +155,7 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             if s.done[i] { s.finished += 1 } else { s.finished -= 1 }
             if s.filter != 0 { refilter(mut s) }
         }
+        .Open(i) => s.env.open("task/$i")
         .Show(f) => { s.filter = f; s.env.scroll_to("tasks", 0.0); refilter(mut s) }
         .Theme => s.light = !s.light
         .Vein(e) => s.env.on(e)

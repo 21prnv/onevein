@@ -8,8 +8,10 @@ struct State {
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+    let h = host.start(.Web)
+    h.model.env.still = reduced
     std.hot.box_new<State>(State {
-        host: host.start(.Web)
+        host: move h
         surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
     })
 }
@@ -43,6 +45,44 @@ pub fn step_surface(
         }
     }
     0u32
+}
+
+/// The page's address bar follows the app with these four. `turns` changes when the page on screen does.
+@export("page_turns")
+pub fn page_turns(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.host.model.env.turns
+}
+
+@export("page_depth")
+pub fn page_depth(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.host.model.env.depth().to_u32()
+}
+
+/// Writes the path of the page on screen, and returns its length. It writes nothing if `out` is too short.
+@export("page_path")
+pub fn page_path(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let path = s.host.model.env.path()
+    if path.len() <= out.len() { for i in 0..path.len() { out[i] = path.byte(i) } }
+    path.len().to_u32()
+}
+
+/// Goes back `back` pages, or to `path` if `back` is 0.
+@export("page_visit")
+pub fn page_visit(handle: u64, back: u32, path: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if back > 0 { let _ = s.host.model.env.back_by(back.to_u64()) } else {
+        let text = std.text.from_utf8_slice(path) catch { _ => return false }
+        s.host.model.env.visit(text)
+    }
+    s.host.model.env.stir = true
+    true
 }
 
 @export("edit_surface")

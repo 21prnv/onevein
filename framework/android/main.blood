@@ -35,11 +35,22 @@ pub fn event(
     if kind == ui.android.EV_EDGES {
         if ui.android.Edges.decode(text) is .Some(edges) {
             s.host.model.env.top = edges.combined().top
+            s.host.model.env.bottom = edges.combined().bottom
             s.surface.inner.window.invalidate()
         }
-        return s.surface.requests(0, false)
+        return s.wants()
     }
     s.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    s.host.model.env.still = reduce_motion
+    if kind == ui.android.EV_BACK {
+        // The page follows the back gesture a part of the way, and leaves when the finger lets go.
+        match mods {
+            ui.android.BACK_START | ui.android.BACK_PROGRESS => s.host.model.env.pull(a.to_f32() / 10_000.0 * 0.5)
+            ui.android.BACK_CANCEL => s.host.model.env.release(false, 0.0)
+            _ => { let _ = s.host.model.env.back(); s.host.model.env.stir = true }
+        }
+        return s.wants()
+    }
     for ev in s.host.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, false) {
         s.host.before(ev, mut s.surface.inner.window)
         ui.android.route_with(mut s.surface.inner.window, mut s.host.model, ev, app.draw, host.on)
@@ -48,11 +59,20 @@ pub fn event(
     if kind == ui.engine.EV_SCROLL {
         // Asking for a frame also keeps the glide going, so stop asking at the end of the list.
         let gliding = !(ui.engine.wheel_momentum_phase(mods) is .None)
-        return if gliding && s.at_end { 0 } else { s.surface.requests(0, false) | ui.android.REQ_WANTS_FRAME }
+        return if gliding && s.at_end { s.wants() & ~ui.android.REQ_WANTS_FRAME } else { s.wants() | ui.android.REQ_WANTS_FRAME }
     }
     if kind == ui.engine.EV_TICK {
         s.surface.inner.shell.core.theme = app.theme(s.host.model)
         s.surface.frame_with(s.host.model, handle, app.draw)
     }
-    s.surface.requests(0, false) | if s.host.busy() { ui.android.REQ_WANTS_FRAME } else { 0 }
+    s.wants()
+}
+
+/// What the view should do next. It only gets the back button while there is a page to go back to, so
+/// that on the first page Android closes the app.
+fn Live.wants(s: Live) -> u32 {
+    let flags = s.surface.requests(0, false)
+    if s.host.busy() { flags |= ui.android.REQ_WANTS_FRAME }
+    if s.host.model.env.depth() > 0 { flags |= ui.android.REQ_BACK | ui.android.REQ_BACK_PREVIEW }
+    flags
 }

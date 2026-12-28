@@ -1,0 +1,59 @@
+namespace vein
+
+/// The icons OneVein draws itself, so they look the same everywhere.
+@derive(Copy, Eq, Show)
+pub enum Icon { Chevron, Arrow, Close, Check, Plus, Search, Home, List, Gear, Person, Bell, More }
+
+const ROUND: f32 = 6.2831855
+
+/// Draws `icon` in a square of `size` points.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, ink: ui.Color) {
+    let k = size / 24.0
+    let pen = ui.canvas.StrokeStyle { width: 2.0 * k, ink }
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, _ =>
+        match icon {
+            .Chevron => path(mut c, [15, 5, 8, 12, 15, 19], k, pen)
+            .Arrow => { path(mut c, [20, 12, 5, 12], k, pen); path(mut c, [11, 6, 5, 12, 11, 18], k, pen) }
+            .Close => { path(mut c, [6, 6, 18, 18], k, pen); path(mut c, [18, 6, 6, 18], k, pen) }
+            .Check => path(mut c, [5, 13, 10, 18, 19, 7], k, pen)
+            .Plus => { path(mut c, [12, 5, 12, 19], k, pen); path(mut c, [5, 12, 19, 12], k, pen) }
+            .Search => { round(mut c, 10.5, 10.5, 6.0, k, pen); path(mut c, [15, 15, 20, 20], k, pen) }
+            .Home => {
+                path(mut c, [3, 11, 12, 4, 21, 11], k, pen)
+                path(mut c, [6, 10, 6, 20, 18, 20, 18, 10], k, pen)
+            }
+            .List => for y in [6i32, 12, 18] { path(mut c, [9, y, 20, y], k, pen); path(mut c, [4, y, 5, y], k, pen) }
+            .Gear => {
+                round(mut c, 12.0, 12.0, 6.0, k, pen)
+                round(mut c, 12.0, 12.0, 2.0, k, pen)
+                for i in 0..8u64 {
+                    let a = i.to_f32() * ROUND / 8.0
+                    let (x, y) = (std.f32.cos(a), std.f32.sin(a))
+                    c.line(spot(12.0 + x * 6.5, 12.0 + y * 6.5, k), spot(12.0 + x * 9.0, 12.0 + y * 9.0, k), pen)
+                }
+            }
+            .Person => {
+                round(mut c, 12.0, 8.0, 4.0, k, pen)
+                c.arc(spot(12.0, 21.0, k), 8.0 * k, ROUND / 2.0, ROUND, pen)
+            }
+            .Bell => {
+                c.arc(spot(12.0, 10.0, k), 6.0 * k, ROUND / 2.0, ROUND, pen)
+                path(mut c, [6, 10, 6, 15, 4, 18, 20, 18, 18, 15, 18, 10], k, pen)
+                path(mut c, [11, 21, 13, 21], k, pen)
+            }
+            .More => for x in [5i32, 12, 19] { round(mut c, x.to_f32(), 12.0, 0.8, k, pen) }
+        }
+    }
+    v.decorative()
+}
+
+fn spot(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x * k, y: y * k } }
+
+fn round(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, k: f32, pen: ui.canvas.StrokeStyle) { c.arc(spot(x, y, k), r * k, 0.0, ROUND, pen) }
+
+/// Joins the points in `at`, given as x, y, x, y on a 24 by 24 grid.
+fn path(mut c: ui.canvas.Ctx, at: [i32], k: f32, pen: ui.canvas.StrokeStyle) {
+    for i in 1..at.len() / 2 {
+        c.line(spot(at[i * 2 - 2].to_f32(), at[i * 2 - 1].to_f32(), k), spot(at[i * 2].to_f32(), at[i * 2 + 1].to_f32(), k), pen)
+    }
+}

@@ -1,8 +1,26 @@
 namespace host
 
+/// How wide the strip at the left of an iPhone is where a swipe goes back, in points.
+const EDGE: f32 = 28.0
+
+/// A finger that came down in that strip.
+@derive(Copy)
+struct Edge {
+    x: f32
+    y: f32
+    /// It is moving the page.
+    pulls: bool = false
+    /// Where the finger was a moment ago, for its speed.
+    was: f32
+    was_ns: u64
+    speed: f32 = 0.0
+}
+
 /// The running app, and the input on its way to it.
 pub struct Host {
     model: app.State
+    edge: Option<Edge> = .None
+    wide: f32 = 0.0
     touch: vein.Touch = vein.Touch {}
     queue: vein.Queue = vein.Queue {}
 }
@@ -23,14 +41,63 @@ pub fn on(mut s: app.State, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> u
 /// Takes a raw event from the platform and returns the ones to route now. Scrolls wait for the next
 /// frame, so a slow frame can not lose any. `held` means a control follows the finger.
 pub fn Host.read(mut h: Host, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
+    if ev.kind == ui.engine.EV_RESIZE { h.wide = ev.a.to_f32() / 16.0 }
+    if h.swipe_back(ev) { return [] }
     // A finger that lands on a moving list only holds it.
-    if ev.kind == ui.engine.EV_DOWN && ev.mods & vein.FINGER != 0 && h.model.env.moving() { h.touch.gliding = true }
+    if ev.kind == ui.engine.EV_DOWN && ev.mods & vein.FINGER != 0 && h.model.env.swinging() { h.touch.gliding = true }
     let only_scrolls = true
     for e in h.touch.read(ev, held) {
         if e.kind != ui.engine.EV_SCROLL { only_scrolls = false }
         h.queue.add(e)
     }
     if only_scrolls { [] } else { h.queue.take() }
+}
+
+/// On the iPhone, a swipe from the left edge pulls the page back. Returns whether it used `ev`.
+fn Host.swipe_back(mut h: Host, ev: ui.engine.HostEvent) -> bool {
+    if !(h.model.env.platform is .Ios) { return false }
+    let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    if ev.kind == ui.engine.EV_DOWN {
+        let starts = ev.mods & vein.FINGER != 0 && x < EDGE && h.model.env.depth() > 0
+        h.edge = if starts { .Some(Edge { x, y, was: x, was_ns: ev.t_ns }) } else { .None }
+        return false
+    }
+    let .Some(e) = h.edge else { return false }
+    match ev.kind {
+        ui.engine.EV_MOVE => {
+            let across = x - e.x
+            if !e.pulls {
+                if (y - e.y).abs() > 10.0 || across < -10.0 { h.edge = .None; return false }
+                if across < 10.0 { return true }
+                // It is a swipe, so what it came down on is not pressed.
+                e.pulls = true
+                for r in h.touch.read(ui.engine.HostEvent { kind: ui.engine.EV_BLUR, ..ev }, false) { h.queue.add(r) }
+            }
+            if ev.t_ns > e.was_ns + 8_000_000 {
+                e.speed = (x - e.was) / ((ev.t_ns - e.was_ns).to_f32() / 1_000_000_000.0)
+                e.was = x
+                e.was_ns = ev.t_ns
+            }
+            h.edge = .Some(e)
+            h.model.env.pull(across / std.num.max(h.wide, 1.0))
+            true
+        }
+        ui.engine.EV_UP => {
+            h.edge = .None
+            if !e.pulls { return false }
+            // A finger that rested before it let go has no speed.
+            let speed = if ev.t_ns > e.was_ns + 80_000_000 { 0.0 } else { e.speed }
+            let leaves = speed > 300.0 || (speed > -300.0 && (x - e.x) > h.wide / 2.0)
+            h.model.env.release(leaves, speed / std.num.max(h.wide, 1.0))
+            true
+        }
+        ui.engine.EV_BLUR | ui.engine.EV_RESIZE => {
+            h.edge = .None
+            h.model.env.release(false, 0.0)
+            false
+        }
+        _ => false
+    }
 }
 
 /// Runs before `ev` is routed.

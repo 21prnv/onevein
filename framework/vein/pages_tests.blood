@@ -1,0 +1,139 @@
+namespace vein
+
+/// Plays frames of 16 ms until nothing moves, and returns how many it took.
+fn play(mut e: Env) -> u64 {
+    let n: u64 = 0
+    let now = e.now_ns
+    while e.moving() && n < 500 { now += 16_000_000; let _ = e.tick(now); n += 1 }
+    n
+}
+
+test "pages open on top of each other and go back one by one" {
+    let e = Env {}
+    assert e.path() == "home" && e.depth() == 0 && !e.back()
+    e.open("task/12")
+    e.open("task/12/notes")
+    assert e.path() == "task/12/notes" && e.depth() == 2
+    assert e.back() && e.path() == "task/12"
+    assert e.back() && e.path() == "home" && !e.back()
+}
+
+test "a page slides in, lands exactly, and then nothing moves" {
+    let e = Env { platform: .Ios }
+    e.open("a")
+    assert e.stacks[0].shown == 0.0 && e.moving()
+    let frames = play(mut e)
+    assert e.stacks[0].shown == 1.0 && frames > 15 && frames < 60
+    assert e.back() && e.moving()
+    let _ = play(mut e)
+    assert e.stacks[0].gone is .None && e.stacks[0].shown == 1.0
+}
+
+test "late frames do not make a page take longer" {
+    let e = Env {}
+    e.open("a")
+    for i in 1..5u64 { let _ = e.tick(i * 250_000_000) }
+    assert !e.moving()
+}
+
+test "a page that is still coming in turns round" {
+    let e = Env {}
+    e.open("a")
+    for i in 1..5u64 { let _ = e.tick(i * 16_000_000) }
+    let shown = e.stacks[0].shown
+    assert shown > 0.1 && shown < 0.9
+    assert e.back()
+    assert e.stacks[0].shown == shown && e.path() == "home"
+    let _ = play(mut e)
+    assert !e.moving()
+}
+
+test "a held page follows the finger and lands where it is let go" {
+    let e = Env { platform: .Ios }
+    e.pull(0.4)
+    assert !e.moving()
+    e.open("a")
+    let _ = play(mut e)
+    e.pull(0.4)
+    assert e.stacks[0].shown == 0.6 && e.path() == "a"
+    e.release(false, 0.0)
+    let _ = play(mut e)
+    assert e.path() == "a" && e.stacks[0].shown == 1.0
+    e.pull(0.7)
+    e.release(true, 2.0)
+    assert e.path() == "home" && e.stacks[0].shown < 0.31
+    let _ = play(mut e)
+    assert !e.moving()
+}
+
+test "each tab keeps its own pages" {
+    let e = Env.tabs(["tasks", "settings"])
+    e.open("task/1")
+    e.open("task/2")
+    e.choose(1)
+    assert e.path() == "settings" && e.depth() == 0
+    e.choose(0)
+    assert e.path() == "task/2" && e.depth() == 2
+    e.choose(0)
+    assert e.path() == "tasks" && e.depth() == 0 && e.stacks[0].gone is .Some(_)
+    e.choose(9)
+    assert e.tab == 0
+}
+
+test "a link opens a page or chooses a tab" {
+    let e = Env.tabs(["tasks", "settings"])
+    e.visit("task/9")
+    assert e.path() == "task/9" && !e.moving()
+    e.now_ns = 1
+    e.visit("settings")
+    assert e.tab == 1 && e.depth() == 0
+    e.visit("task/3")
+    assert e.path() == "task/3" && e.depth() == 1
+}
+
+test "with less movement asked for, nothing slides" {
+    let e = Env { still: true }
+    e.open("a")
+    assert !e.turning() && e.back() && !e.turning()
+}
+
+test "a path splits into parts" {
+    let p = Page { path: "task/12", depth: 1 }
+    assert p.part(0) == "task" && p.part(1) == "12" && p.part(2) == ""
+    assert p.number(1) == .Some(12) && p.number(0) == .None && p.number(2) == .None
+}
+
+struct Demo { env: Env }
+
+fn screen(s: Demo, mut v: ui.View<Event>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        pages(mut v, s.env, .Dark, |e| e) { mut v, move page =>
+            header(mut v, s.env, page, "Page ${page.path}", .Dark, |e| e)
+            v.space()
+        }
+        tabs(mut v, s.env, [Tab { name: "One", icon: .List }, Tab { name: "Two", icon: .Gear }], .Dark, |e| e)
+    }
+}
+
+test "both pages are drawn while one slides, and the back button goes back" {
+    let s = Demo { env: Env { platform: .Ios, ..Env.tabs(["one", "two"]) } }
+    let w = ui.Scene.open<Event>(64, 400.0, 700.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen)
+    s.env.open("three")
+    for i in 1..4u64 { let _ = s.env.tick(i * 16_000_000) }
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen)
+    let _ = play(mut s.env)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen)
+    w.input_with(mut s, .Down { x: 30.0, y: 22.0 }, screen, |mut s, move m, move c| { s.env.on(m); move c })
+    w.input_with(mut s, .Up { x: 30.0, y: 22.0 }, screen, |mut s, move m, move c| { s.env.on(m); move c })
+    assert s.env.path() == "one"
+    let _ = play(mut s.env)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen)
+    w.input_with(mut s, .Down { x: 300.0, y: 680.0 }, screen, |mut s, move m, move c| { s.env.on(m); move c })
+    w.input_with(mut s, .Up { x: 300.0, y: 680.0 }, screen, |mut s, move m, move c| { s.env.on(m); move c })
+    assert s.env.tab == 1
+}

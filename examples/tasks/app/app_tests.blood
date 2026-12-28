@@ -16,9 +16,9 @@ test "a row toggles and the count follows" {
     step(mut s, mut w, mut sh)
     let before = s.finished
     let was = s.done[1]
-    let y = 150.0 + ROW * 2.0
-    send(mut s, mut w, .Down { x: 200.0, y })
-    send(mut s, mut w, .Up { x: 200.0, y })
+    let y = 120.0 + ROW * 2.0
+    send(mut s, mut w, .Down { x: 30.0, y })
+    send(mut s, mut w, .Up { x: 30.0, y })
     let changed: u64 = 0
     for i in 0..12u64 { if s.done[i] != (i % 3 == 0) { changed += 1 } }
     assert changed == 1
@@ -51,4 +51,21 @@ test "filters show the right tasks" {
     assert s.rows.len() == s.finished && s.rows[1] == 6
     on(mut s, .Show(1), mut c)
     assert s.rows.len() == COUNT - s.finished
+}
+
+test "a row opens the page of its task, and a made-up link does not break it" {
+    let s = State.new()
+    let w = ui.Scene.open<Msg>(64, W, H)
+    let sh = ui.FakeShell {}
+    step(mut s, mut w, mut sh)
+    let y = 120.0 + ROW * 2.0
+    send(mut s, mut w, .Down { x: 200.0, y })
+    send(mut s, mut w, .Up { x: 200.0, y })
+    assert s.env.depth() == 1 && s.env.path().starts_with("task/")
+    for path in ["task/99999999", "task/", "task/x", "nonsense/1"] {
+        s.env.visit(path)
+        w.invalidate()
+        step(mut s, mut w, mut sh)
+    }
+    assert s.env.depth() == 5
 }
