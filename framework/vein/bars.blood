@@ -1,0 +1,60 @@
+namespace vein
+
+/// The colours of `theme`.
+pub fn colours(theme: ui.tokens.Theme) -> ui.Theme { if theme is .Light { ui.Theme.light() } else { ui.Theme.dark() } }
+
+/// The bar at the top of a page: its title, and a back button if another page opened it. It leaves room
+/// for the status bar.
+pub fn header<Msg>(mut v: ui.View<Msg>, env: Env, page: Page, title: str, theme: ui.tokens.Theme, send: |Event| -> Msg) {
+    let t = colours(theme)
+    let apple = env.platform is .Ios | .Mac
+    let tall: f32 = if apple { 44.0 } else { 56.0 }
+    let pad = ui.Insets { top: env.top, right: 8.0, bottom: 0.0, left: 8.0 }
+    let name = v.style(ui.Style {
+        color: .Some(t.text)
+        font: ui.Font.aligned(if apple { 17.0 } else { 20.0 }, ui.FACE_SEMIBOLD, if apple { .Center } else { .Left })
+    })
+    v.col("header", ui.Box { pad }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(tall), align: .Center, gap: 8.0 }) { mut v =>
+            if page.depth > 0 {
+                let round = v.style(ui.Style { radius: 22.0, hover_bg: .Some(t.surface), pressed_bg: .Some(t.border) })
+                v.col("back", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: round }) { mut v =>
+                    icon(mut v, "arrow", if apple { .Chevron } else { .Arrow }, 24.0, t.text)
+                }
+                v.on_click(send(.Back))
+                v.describe(0, "Back")
+            } else { v.spacer("edge", .Fixed(if apple { 44.0 } else { 4.0 }), .Fixed(44.0)) }
+            v.text_box("title", title, .Fill, .Hug, name)
+            v.describe_heading()
+            if apple { v.spacer("end", .Fixed(44.0), .Fixed(44.0)) }
+        }
+    }
+}
+
+/// One button of `vein.tabs`.
+pub struct Tab { name: str, icon: Icon }
+
+/// The bar at the bottom that switches between the tabs named in `Env.tabs`, in the same order. It leaves
+/// room for the line at the bottom of a phone. Put it under `vein.pages`.
+pub fn tabs<Msg>(mut v: ui.View<Msg>, env: Env, tabs: [Tab], theme: ui.tokens.Theme, send: |Event| -> Msg) {
+    let t = colours(theme)
+    let tall: f32 = if env.platform is .Android { 64.0 } else { 52.0 }
+    let look = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { top: 0.0, right: 0.0, bottom: env.bottom, left: 0.0 } })
+    let line = v.style(ui.Style { bg: .Some(t.border) })
+    v.col("tabs", ui.Box { style: look }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+        v.row("items", ui.Box { h: .Fixed(tall) }) { mut v =>
+            for i in 0..tabs.len() {
+                let on = i == env.tab
+                let ink = if on { t.accent } else { t.muted }
+                let word = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center) })
+                v.col_ix(i, ui.Box { h: .Fill, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+                    icon(mut v, "icon", tabs[i].icon, 24.0, ink)
+                    v.text_box("name", tabs[i].name, .Fill, .Hug, word)
+                }
+                v.on_click(send(.Choose(i)))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tabs[i].name)
+            }
+        }
+    }
+}

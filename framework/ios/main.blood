@@ -1,6 +1,9 @@
 /// Runs the app inside `OneVeinController`. The view calls these four functions.
 namespace ios
 
+/// From the controller: `a` and `b` are the space the phone needs at the top and the bottom.
+const EV_EDGES: u32 = 257
+
 struct Live {
     host: host.Host
     surface: ui.ios.Surface<app.Msg>
@@ -26,6 +29,13 @@ pub fn event(
     let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
     defer { std.hot.box_put<Live>(handle, move s) }
     s.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    s.host.model.env.still = reduce_motion
+    if kind == EV_EDGES {
+        s.host.model.env.top = a.to_f32() / 16.0
+        s.host.model.env.bottom = b.to_f32() / 16.0
+        s.surface.window.invalidate()
+        return s.surface.requests(0, false) | ui.ios.REQ_WANTS_FRAME
+    }
     let held = s.surface.window.is_dragging()
     for ev in s.host.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, held) {
         s.host.before(ev, mut s.surface.window)

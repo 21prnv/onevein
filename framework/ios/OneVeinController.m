@@ -12,6 +12,8 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { Select = 256 };
 // vein.FINGER: the pointer is a finger.
 enum { Finger = 0x40000000 };
+// EV_EDGES in main.blood.
+enum { Edges = 257 };
 // Bit 3 (8) is reserved for host key-handled replies.
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 
@@ -258,6 +260,16 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self setNeedsLayout];
 }
 
+// Tells the app how much the status bar and the line at the bottom cover.
+- (void)sendEdges {
+    UIEdgeInsets safe = self.safeAreaInsets;
+    [self send:Edges mods:0 a:fixed(safe.top) b:fixed(safe.bottom) text:nil];
+}
+- (void)safeAreaInsetsDidChange {
+    [super safeAreaInsetsDidChange];
+    [self sendEdges];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = CGSizeMake(floor(self.bounds.size.width), floor(self.bounds.size.height));
@@ -278,6 +290,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }
     _size = size;
     _scale = scale;
+    [self sendEdges];
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
 }
 
@@ -482,8 +495,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    // Without a keyboard, the app reaches the bottom of the screen.
+    self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
     [NSLayoutConstraint activateConstraints:@[
-        [surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]

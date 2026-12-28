@@ -54,6 +54,35 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 `app/app.blood` must have `State` (with an `env` field), `Msg` (with a `Vein` case), `State.new`, `theme`,
 `draw` and `on`. The starter app shows all of them.
 
+## Pages and tabs
+
+Every page has a path, such as `settings` or `task/12`. `vein.pages` draws the one on screen:
+
+```blood
+vein.pages(mut v, s.env, theme(s), |e| Msg.Vein(e)) { mut v, move page =>
+    match page.part(0) {
+        "task" => task(s, page, mut v)
+        _ => home(s, page, mut v)
+    }
+}
+```
+
+`s.env.open("task/12")` opens a page and `s.env.back()` closes it. Each platform gets its own way back:
+
+| Platform | Pages | Going back |
+| --- | --- | --- |
+| iPhone | Slide in from the right | A swipe from the left edge, which the page follows |
+| Android | Fade | The back gesture or button. On the first page it leaves the app. |
+| Web | Fade | The browser's back button. Each page has its own link. |
+| Mac | Slide in from the right | Escape or Command-[ |
+
+`vein.header` draws a title and a back button. For tabs, start with `vein.Env.tabs(["tasks", "settings"])` and
+put `vein.tabs` under the pages. Each tab keeps its own pages. `vein.icon` has twelve icons that look the same
+everywhere. `examples/tasks` uses all of it.
+
+Leave `s.env.top` points free at the top of a page and `s.env.bottom` at the bottom. `vein.header`,
+`vein.tabs` and `vein.list` do that by themselves.
+
 ## Lists
 
 `vein.list` draws a list of any length and scrolls it the way each platform does. On the iPhone and Mac
@@ -106,7 +135,7 @@ nothing was compared with Flutter.
 - **Android:** the status bar icons stay white on the light theme.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
-- Not started: more than one page, text entry, saved data, camera and other phone features, live reload.
+- Not started: text entry, saved data, camera and other phone features, live reload.
 
 ## License
 

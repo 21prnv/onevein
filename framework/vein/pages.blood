@@ -1,0 +1,251 @@
+namespace vein
+
+/// The page an app starts on, if it does not name its tabs.
+const HOME: str = "home"
+/// How quickly a page slides in and out.
+const SLIDE: f32 = 15.0
+/// How far the page below moves aside, as a share of the width.
+const ASIDE: f32 = 0.3
+/// How far a page moves where pages fade instead, as a share of the width.
+const NUDGE: f32 = 0.12
+/// The part of a fade in which the page below goes.
+const SWAP: f32 = 0.35
+
+/// One page, as `vein.pages` hands it to the app.
+pub struct Page {
+    /// What `Env.open` got, such as `task/12`.
+    path: str
+    /// 0 for the first page of a tab, 1 for the page it opened, and so on.
+    depth: u64
+}
+
+/// Part `i` of the path, or nothing. `task/12` has the parts `task` and `12`.
+pub fn Page.part(p: Page, i: u64) -> str {
+    let parts = p.path.split("/")
+    if i < parts.len() { parts[i].clone() } else { "" }
+}
+
+/// Part `i` of the path as a number. A link can hold anything, so check that it fits your data.
+pub fn Page.number(p: Page, i: u64) -> Option<u64> {
+    let n = std.num.parse_u64(p.part(i)) catch { _ => return .None }
+    .Some(n)
+}
+
+/// The pages of one tab, from its first to the one on screen.
+struct Stack {
+    pages: Vec<str>
+    /// The page on its way out.
+    gone: Option<str> = .None
+    /// How far the front page is in. 0 is off the screen and 1 is in place.
+    shown: f32 = 1.0
+    speed: f32 = 0.0
+    /// A finger holds the front page.
+    held: bool = false
+}
+
+/// An `Env` for an app with tabs. Each one starts with the page at its path.
+pub fn Env.tabs(paths: [str]) -> Env {
+    Env { stacks: [Stack { pages: [p.clone()] } for p in paths] }
+}
+
+/// The path of the page on screen.
+pub fn Env.path(e: Env) -> str {
+    if e.tab >= e.stacks.len() { return HOME }
+    let pages = e.stacks[e.tab].pages
+    pages[pages.len() - 1].clone()
+}
+
+/// How many pages of this tab lie under the one on screen.
+pub fn Env.depth(e: Env) -> u64 { if e.tab < e.stacks.len() { e.stacks[e.tab].pages.len() - 1 } else { 0 } }
+
+/// Opens the page `path` on top of this one.
+pub fn Env.open(mut e: Env, path: str) {
+    let i = e.here()
+    let still = e.still
+    e.stacks[i].pages.push(path.clone())
+    e.stacks[i].gone = .None
+    e.stacks[i].held = false
+    e.stacks[i].speed = 0.0
+    e.stacks[i].shown = if still { 1.0 } else { 0.0 }
+    e.turns += 1
+}
+
+/// Shows the page `path` in place of this one.
+pub fn Env.replace(mut e: Env, path: str) {
+    let i = e.here()
+    let last = e.stacks[i].pages.len() - 1
+    e.stacks[i].pages[last] = path.clone()
+    e.turns += 1
+}
+
+/// Goes back one page. Returns false on the first page of a tab.
+pub fn Env.back(mut e: Env) -> bool { e.back_by(1) }
+
+/// Goes back `n` pages at once, or as many as there are.
+pub fn Env.back_by(mut e: Env, n: u64) -> bool {
+    if n == 0 || e.depth() == 0 { return false }
+    let i = e.tab
+    // A page that is still on its way out makes room for this one.
+    if e.stacks[i].gone is .Some(_) { e.stacks[i].shown = 1.0; e.stacks[i].speed = 0.0 }
+    e.stacks[i].gone = if e.still { .None } else { .Some(e.path()) }
+    if e.still { e.stacks[i].shown = 1.0 }
+    e.stacks[i].held = false
+    let left = std.num.max(e.stacks[i].pages.len(), n + 1) - n
+    e.stacks[i].pages.truncate(left)
+    e.turns += 1
+    true
+}
+
+/// Shows tab `i` with the page it was on. Choosing the tab on screen goes back to its first page.
+pub fn Env.choose(mut e: Env, i: u64) {
+    if i >= e.stacks.len() { return }
+    e.settle()
+    if i == e.tab { let _ = e.back_by(e.depth()); return }
+    e.tab = i
+    e.turns += 1
+}
+
+/// Goes to `path` from outside the app, such as from a link. A tab's own path chooses the tab.
+pub fn Env.visit(mut e: Env, path: str) {
+    for i in 0..e.stacks.len() { if e.stacks[i].pages[0] == path { e.tab = i; e.turns += 1; return } }
+    if path != "" && path != e.path() { e.open(path) }
+    // An app that starts from a link shows its page at once.
+    if e.now_ns == 0 { e.settle() }
+}
+
+/// The tab on screen, which starts with one page.
+fn Env.here(mut e: Env) -> u64 {
+    while e.stacks.len() <= e.tab { e.stacks.push(Stack { pages: [HOME.clone()] }) }
+    e.tab
+}
+
+/// Holds the front page partly out: `out` is 0 in place and 1 off the screen.
+pub fn Env.pull(mut e: Env, out: f32) {
+    if e.depth() == 0 { return }
+    let i = e.tab
+    e.stacks[i].gone = .None
+    e.stacks[i].held = true
+    e.stacks[i].shown = 1.0 - out.clamp(0.0, 1.0)
+    e.stir = true
+}
+
+/// Lets go of a page held by `pull`. It leaves if `leave` is true. `speed` is in screens a second.
+pub fn Env.release(mut e: Env, leave: bool, speed: f32) {
+    if e.tab >= e.stacks.len() || !e.stacks[e.tab].held { return }
+    let i = e.tab
+    e.stacks[i].held = false
+    e.stacks[i].speed = -speed
+    if leave { let _ = e.back() }
+    if e.still { e.settle() }
+    e.stir = true
+}
+
+/// Puts every page where it was going.
+fn Env.settle(mut e: Env) {
+    for i in 0..e.stacks.len() {
+        e.stacks[i].gone = .None
+        e.stacks[i].held = false
+        e.stacks[i].shown = 1.0
+        e.stacks[i].speed = 0.0
+    }
+}
+
+/// Whether a page is sliding by itself.
+fn Env.turning(e: Env) -> bool {
+    if e.tab >= e.stacks.len() { return false }
+    let s = e.stacks[e.tab]
+    !s.held && (s.gone is .Some(_) || s.shown != 1.0)
+}
+
+/// Slides the front page on by `t` seconds.
+fn Env.turn(mut e: Env, t: f32) {
+    let i = e.tab
+    let goal: f32 = if e.stacks[i].gone is .Some(_) { 0.0 } else { 1.0 }
+    let (x, speed) = ease(e.stacks[i].shown - goal, e.stacks[i].speed, SLIDE, t)
+    e.stacks[i].speed = speed
+    e.stacks[i].shown = goal + x
+    if x.abs() < 0.0015 && speed.abs() < 0.05 {
+        e.stacks[i].gone = .None
+        e.stacks[i].shown = 1.0
+        e.stacks[i].speed = 0.0
+    }
+}
+
+/// Moves `x` closer to 0 for `t` seconds, as a spring that does not swing past it.
+fn ease(x: f32, speed: f32, pull: f32, t: f32) -> (f32, f32) {
+    let push = speed + pull * x
+    let fade = std.f32.exp(-pull * t)
+    ((x + push * t) * fade, (speed - pull * push * t) * fade)
+}
+
+/// Draws the page on screen, and slides pages in and out the way the platform does. Escape and the
+/// back button of Android go back.
+///
+/// `draw` draws one page to fill its space. A page is still drawn for a moment after it closes, so it
+/// has to cope with data that is gone.
+///
+/// ```blood
+/// vein.pages(mut v, s.env, theme(s), |e| Msg.Vein(e)) { mut v, move page =>
+///     match page.part(0) {
+///         "task" => task(s, page, mut v)
+///         _ => home(s, page, mut v)
+///     }
+/// }
+/// ```
+pub fn pages<Msg>(
+    mut v: ui.View<Msg>, env: Env, theme: ui.tokens.Theme, send: |Event| -> Msg, draw: |mut ui.View<Msg>, move Page| -> (),
+) {
+    let deep = env.depth()
+    if deep > 0 {
+        v.key(.Escape, ui.Mods {}, send(.Back))
+        v.key(.Char('['), ui.Mods { cmd: true }, send(.Back))
+    }
+    let paper = colours(theme).bg
+    let clip = v.style(ui.Style { clip_children: true })
+    let all = v.open_stack("pages${env.tab}", ui.Box { h: .Fill, style: clip })
+    if env.tab >= env.stacks.len() || (env.stacks[env.tab].shown == 1.0 && env.stacks[env.tab].gone is .None) {
+        let (row, page) = open_sheet(mut v, deep, 0.0, 1.0, paper)
+        draw(mut v, move Page { path: env.path(), depth: deep })
+        close_sheet(mut v, 0.0, move row, move page)
+    } else {
+        let s = env.stacks[env.tab]
+        let front = if s.gone is .Some(_) { deep + 1 } else { deep }
+        let slides = env.platform is .Ios | .Mac
+        let out = (1.0 - s.shown).clamp(0.0, 1.0)
+        // Where pages fade, one is gone before the other comes, so their words never mix.
+        let clear = if slides { 1.0 } else { (1.0 - out / (1.0 - SWAP)).clamp(0.0, 1.0) }
+        let below = if slides { 1.0 } else { ((out - (1.0 - SWAP)) / SWAP).clamp(0.0, 1.0) }
+        if front > 0 {
+            let x = if slides { (out - 1.0) * ASIDE * v.width() } else { 0.0 }
+            let (row, page) = open_sheet(mut v, front - 1, x, below, paper)
+            draw(mut v, move Page { path: s.pages[front - 1].clone(), depth: front - 1 })
+            close_sheet(mut v, x, move row, move page)
+        }
+        let x = out * v.width() * if slides { 1.0 } else { NUDGE }
+        let (row, page) = open_sheet(mut v, front, x, clear, paper)
+        draw(mut v, move Page { path: if s.gone is .Some(p) { p.clone() } else { env.path() }, depth: front })
+        close_sheet(mut v, x, move row, move page)
+    }
+    v.end(move all)
+}
+
+/// Opens one page, moved `x` points to the right, or to the left if `x` is below 0.
+fn open_sheet<Msg>(mut v: ui.View<Msg>, depth: u64, x: f32, clear: f32, paper: ui.Color) -> (ui.Group, ui.Group) {
+    let edge = x > 0.0 && clear == 1.0
+    let look = v.style(ui.Style {
+        bg: .Some(paper), opacity: clear, group_opacity: true
+        shadow_blur: if edge { 28.0 } else { 0.0 }
+        shadow_alpha: if edge { 0.25 } else { 0.0 }
+    })
+    // Pushed right by a gap before the page, or left by a gap after it.
+    let row = v.open_row_ix(depth, ui.Box { h: .Fill, justify: if x < 0.0 { .End } else { .Start } })
+    if x > 0.0 { v.spacer("before", .Fixed(x), .Fill) }
+    let page = v.open_col("page", ui.Box { w: if x == 0.0 { .Fill } else { .Fixed(v.width()) }, h: .Fill, style: look })
+    (move row, move page)
+}
+
+fn close_sheet<Msg>(mut v: ui.View<Msg>, x: f32, move row: ui.Group, move page: ui.Group) {
+    v.end(move page)
+    if x < 0.0 { v.spacer("after", .Fixed(-x), .Fill) }
+    v.end(move row)
+}

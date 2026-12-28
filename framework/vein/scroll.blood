@@ -13,6 +13,8 @@ pub struct Scroll {
     most: f32 = 0.0
     /// How much of the content shows at once.
     view: f32 = 0.0
+    /// Empty space after the last row.
+    foot: f32 = 0.0
     /// The content is on its way back from past its end, at `speed` points a second.
     back: bool = false
     speed: f32 = 0.0
@@ -54,10 +56,8 @@ fn Scroll.let_go(mut s: Scroll) {
 fn Scroll.swing(mut s: Scroll, t: f32) {
     let rest = ui.engine.clamp(s.offset, s.most)
     let x = s.offset - rest
-    let pull = s.speed + SWING * x
-    let fade = std.f32.exp(-SWING * t)
-    let next = (x + pull * t) * fade
-    s.speed = (s.speed - SWING * pull * t) * fade
+    let (next, speed) = ease(x, s.speed, SWING, t)
+    s.speed = speed
     s.offset = rest + next
     let inside = x != 0.0 && next * x <= 0.0
     if inside || (next.abs() < 0.3 && s.speed.abs() < 10.0) { s.offset = rest; s.back = false }
@@ -93,8 +93,9 @@ pub fn list<Msg>(
     let s = env.scroll(id)
     let tall = count.to_f32() * row
     // The rows may have become fewer since the last scroll.
-    let offset = if s.back || env.finger { s.offset } else { ui.engine.clamp(s.offset, tall - s.view) }
+    let offset = if s.back || env.finger { s.offset } else { ui.engine.clamp(s.offset, tall + s.foot - s.view) }
     let at = rows(count, row, offset, v.height())
+    let floor = v.height() - 1.0
     v.col(key, ui.Box { h: .Fill }) { mut v =>
         v.list("rows", ui.Box { h: .Fill }, at) { mut v => for i in at.first..at.end { draw(mut v, i) } }
     }
@@ -102,11 +103,13 @@ pub fn list<Msg>(
         match e.kind {
             .Wheel { dy, .. } => {
                 let view = e.rect.h
-                let most = std.num.max(tall - view, 0.0)
+                // A list that reaches the bottom of the screen can lift its last row clear of it.
+                let foot = if e.rect.y + view >= floor { env.bottom } else { 0.0 }
+                let most = std.num.max(tall + foot - view, 0.0)
                 // At its end, the list leaves the scroll to whatever it sits in.
                 let stuck = dy == 0.0 || (dy < 0.0 && offset <= 0.0) || (dy > 0.0 && offset >= most)
                 let hold = env.hold()
-                if hold == .Free && stuck { .Pass } else if hold == .Glide && (s.back || s.spent) { .Take } else { .Send(send(.Scroll { id, dy, view, most })) }
+                if hold == .Free && stuck { .Pass } else if hold == .Glide && (s.back || s.spent) { .Take } else { .Send(send(.Scroll { id, dy, view, most, foot })) }
             }
             _ => .Pass
         }
