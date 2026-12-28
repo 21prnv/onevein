@@ -1,0 +1,28 @@
+namespace vein
+
+/// Which colours the app uses. `Device` follows the phone or computer. `ui.kit.segments_of` can show
+/// these as a choice.
+@derive(Copy, Eq, Show, ui.Choice)
+pub enum Look { Device, Light, Dark }
+
+/// Light or dark, whichever the app should use now.
+pub fn Env.theme(e: Env) -> ui.tokens.Theme {
+    match e.look {
+        .Light => .Light
+        .Dark => .Dark
+        .Device => if e.dark { .Dark } else { .Light }
+    }
+}
+
+/// The colours the app should use now. The accent is the app's own colour, if it set `Env.accent`.
+pub fn Env.colours(e: Env) -> ui.Theme {
+    let t = if e.theme() is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+    if e.accent is .Some(own) { t.accent = own }
+    t
+}
+
+/// White or black, whichever is easier to read on `paper`.
+pub fn ink_on(paper: ui.Color) -> ui.Color {
+    let bright = 0.2126 * paper.r + 0.7152 * paper.g + 0.0722 * paper.b
+    ui.Color.from_rgb(if bright < 0.32 { 0xffffff } else { 0x111113 }, 1.0)
+}

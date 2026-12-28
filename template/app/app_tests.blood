@@ -1,7 +1,7 @@
 namespace app
 
 test "the button adds one" {
-    let s = State.new()
+    let s = State.new(vein.Env {})
     let cmds = ui.Cmds.new<Msg>()
     on(mut s, .Add, mut cmds)
     on(mut s, .Add, mut cmds)

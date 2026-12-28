@@ -67,7 +67,8 @@ test "a held page follows the finger and lands where it is let go" {
 }
 
 test "each tab keeps its own pages" {
-    let e = Env.tabs(["tasks", "settings"])
+    let e = Env {}
+    e.tabs(["tasks", "settings"])
     e.open("task/1")
     e.open("task/2")
     e.choose(1)
@@ -81,7 +82,8 @@ test "each tab keeps its own pages" {
 }
 
 test "a link opens a page or chooses a tab" {
-    let e = Env.tabs(["tasks", "settings"])
+    let e = Env {}
+    e.tabs(["tasks", "settings"])
     e.visit("task/9")
     assert e.path() == "task/9" && !e.moving()
     e.now_ns = 1
@@ -107,16 +109,17 @@ struct Demo { env: Env }
 
 fn screen(s: Demo, mut v: ui.View<Event>) {
     v.col("root", ui.Box { h: .Fill }) { mut v =>
-        pages(mut v, s.env, .Dark, |e| e) { mut v, move page =>
-            header(mut v, s.env, page, "Page ${page.path}", .Dark, |e| e)
+        pages(mut v, s.env, |e| e) { mut v, move page =>
+            header(mut v, s.env, page, "Page ${page.path}", |e| e)
             v.space()
         }
-        tabs(mut v, s.env, [Tab { name: "One", icon: .List }, Tab { name: "Two", icon: .Gear }], .Dark, |e| e)
+        tabs(mut v, s.env, [Tab { name: "One", icon: .List }, Tab { name: "Two", icon: .Gear }], |e| e)
     }
 }
 
 test "both pages are drawn while one slides, and the back button goes back" {
-    let s = Demo { env: Env { platform: .Ios, ..Env.tabs(["one", "two"]) } }
+    let s = Demo { env: Env { platform: .Ios } }
+    s.env.tabs(["one", "two"])
     let w = ui.Scene.open<Event>(64, 400.0, 700.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, screen)

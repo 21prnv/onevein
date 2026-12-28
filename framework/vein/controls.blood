@@ -1,0 +1,86 @@
+namespace vein
+
+/// How much a button stands out. A page should have one `Main` button at most.
+@derive(Copy, Eq, Show)
+pub enum Weight { Main, Quiet, Plain, Danger }
+
+/// For the label screen readers get. The one people see is drawn on top, in the middle.
+const UNSEEN: ui.Font = ui.Font.sized(0.0, 0u8)
+
+const RED_LIGHT: u32 = 0xc81e1e
+const RED_DARK: u32 = 0xf87171
+
+/// Big enough for a finger, or smaller on a Mac.
+fn Env.tall(e: Env) -> f32 { if e.platform is .Mac { 36.0 } else { 48.0 } }
+
+/// `paper` with some of the ink on it. A see-through button only gets the ink.
+fn tint(paper: ui.Color, ink: ui.Color, part: f32) -> ui.Color {
+    if paper.a < 1.0 { ink.with_alpha(paper.a + part) } else { ui.Color.over_srgb(paper, ink, part) }
+}
+
+/// A button as wide as the space it is in.
+pub fn button<Msg>(mut v: ui.View<Msg>, env: Env, key: str, label: str, weight: Weight, move msg: Msg) {
+    let t = env.colours()
+    let clear = ui.Color.clear()
+    let (paper, ink, edge) = match weight {
+        .Main => (t.accent, ink_on(t.accent), clear)
+        .Quiet => (t.surface, t.text, t.border)
+        .Plain => (clear, t.accent, clear)
+        .Danger => {
+            let red = ui.Color.from_rgb(if env.theme() is .Light { RED_LIGHT } else { RED_DARK }, 1.0)
+            (red.with_alpha(0.12), red, clear)
+        }
+    }
+    let mac = env.platform is .Mac
+    v.stack(key, ui.Box { h: .Fixed(env.tall()) }) { mut v =>
+        let look = v.style(ui.Style {
+            bg: .Some(paper)
+            hover_bg: .Some(tint(paper, ink, 0.07))
+            pressed_bg: .Some(tint(paper, ink, 0.16))
+            border_w: if weight is .Quiet { 1.0 } else { 0.0 }
+            border: .Some(edge)
+            radius: if mac { 8.0 } else { 12.0 }
+            font: UNSEEN
+            focus_for: v.scope_id().child("press")
+        })
+        v.button_box("press", label, .Fill, .Fill, look, move msg)
+        v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            let words = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(if mac { 14.0 } else { 16.0 }, ui.FACE_SEMIBOLD, .Center) })
+            v.text_box("label", label, .Fill, .Hug, words)
+        }
+    }
+}
+
+/// A line with a label and a switch. A press anywhere on it sends `msg`.
+pub fn switch<Msg>(mut v: ui.View<Msg>, env: Env, key: str, label: str, on: bool, move msg: Msg) {
+    let t = env.colours()
+    let (wide, high): (f32, f32) = if env.platform is .Mac { (38.0, 22.0) } else { (51.0, 31.0) }
+    v.stack(key, ui.Box { h: .Fixed(env.tall()) }) { mut v =>
+        let owner = v.scope_id().child("press")
+        let press = v.style(ui.Style { bg: .Some(ui.Color.clear()), font: UNSEEN })
+        v.button_box("press", label, .Fill, .Fill, press, move msg)
+        v.describe_switch(on)
+        v.row("line", ui.Box { h: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.decorative()
+            v.text("label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(if env.platform is .Mac { 14.0 } else { 16.0 }, ui.FACE_REGULAR) }))
+            v.space()
+            let off = v.style(ui.Style { corners: .Capsule, bg: .Some(t.subtle.with_alpha(0.4)), focus_for: owner })
+            v.stack("track", ui.Box { w: .Fixed(wide), h: .Fixed(high), style: off }) { mut v =>
+                let fill = v.style(ui.Style {
+                    corners: .Capsule, bg: .Some(t.accent), opacity: if on { 1.0 } else { 0.0 }, transition: .Curve(motion.SNAP.enter)
+                })
+                v.rect("fill", ui.Box { h: .Fill, style: fill })
+                let left = if on { wide - high + 2.0 } else { 2.0 }
+                let rail = v.style(ui.Style { pad: ui.Insets { top: 2.0, right: 0.0, bottom: 2.0, left } })
+                v.row("rail", ui.Box { h: .Fill, style: rail }) { mut v =>
+                    let knob = v.style(ui.Style {
+                        corners: .Capsule, bg: .Some(ui.Color.from_rgb(0xffffff, 1.0)), transition: .Curve(motion.SNAP.enter)
+                        shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.2
+                    })
+                    v.rect("knob", ui.Box { w: .Fixed(high - 4.0), h: .Fixed(high - 4.0), style: knob })
+                }
+            }
+        }
+    }
+}

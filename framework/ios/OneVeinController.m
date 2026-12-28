@@ -14,6 +14,8 @@ enum { Select = 256 };
 enum { Finger = 0x40000000 };
 // EV_EDGES in main.blood.
 enum { Edges = 257 };
+// In device.m: tells the app that the phone changed between light and dark.
+extern void onevein_look_changed(void);
 // Bit 3 (8) is reserved for host key-handled replies.
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 
@@ -224,6 +226,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [nc addObserver:self selector:@selector(edited:) name:UITextFieldTextDidChangeNotification object:_input];
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(wake:) name:@"OneVeinWake" object:nil];
     return self;
 }
 
@@ -292,6 +295,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _scale = scale;
     [self sendEdges];
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
+}
+
+// The app has messages to read. If it can not read them now, it does when it draws again.
+- (void)wake:(NSNotification *)notification {
+    (void)notification;
+    [self tick:nil];
 }
 
 - (void)tick:(CADisplayLink *)link {
@@ -483,15 +492,30 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 @implementation OneVeinController {
     NSURL *_url;
+    BloodSurface *_surface;
+    BOOL _light;
 }
 - (instancetype)initWithSnapshotURL:(NSURL *)url {
     if ((self = [super initWithNibName:nil bundle:nil])) _url = url;
     return self;
 }
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return _light ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
+}
+// The app went light or dark, so the status bar and the keyboard do too.
+- (void)look:(NSNotification *)notification {
+    _light = [notification.object isEqual:@"light"];
+    _surface.input.keyboardAppearance = _light ? UIKeyboardAppearanceLight : UIKeyboardAppearanceDark;
+    [self setNeedsStatusBarAppearanceUpdate];
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     BloodSurface *surface = [[BloodSurface alloc] initWithFrame:CGRectZero];
     surface.snapshotURL = _url;
+    [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
+                      withHandler:^(__kindof id<UITraitEnvironment> now, UITraitCollection *was) { (void)now; (void)was; onevein_look_changed(); }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(look:) name:@"OneVeinLook" object:nil];
+    _surface = surface;
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;

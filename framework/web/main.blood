@@ -4,16 +4,39 @@ namespace web
 struct State {
     host: host.Host
     surface: ui.web.Surface<app.Msg>
+    /// What the app asks the browser to do.
+    calls: Vec<u8> = []
 }
 
 @export("open_surface")
-pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
-    let h = host.start(.Web)
+pub fn open_surface(width: f32, height: f32, reduced: bool, first: [u8]) -> u64 {
+    let h = host.start(.Web, first)
     h.model.env.still = reduced
     std.hot.box_new<State>(State {
         host: move h
         surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
     })
+}
+
+/// Passes messages from the browser to the app.
+@export("tell_app")
+pub fn tell_app(handle: u64, messages: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.host.model.env.hear(messages)
+    true
+}
+
+/// Writes what the app asks the browser to do, and returns its length. If it does not fit, the rest
+/// waits: `skip` says where to go on.
+@export("app_calls")
+pub fn app_calls(handle: u64, skip: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if skip == 0 { s.calls = s.host.calls() }
+    let from = skip.to_u64()
+    for i in 0..out.len() { if from + i < s.calls.len() { out[i] = s.calls[from + i] } }
+    s.calls.len().to_u32()
 }
 
 @export("close_surface")
@@ -26,7 +49,7 @@ pub fn step_surface(
 ) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.shell.core.theme = app.theme(s.host.model)
+    s.surface.shell.core.theme = s.host.model.env.theme()
     let held = s.surface.win.is_dragging()
     // The page asks for the next frame of an animation with an empty event.
     let kind = if kind == 0 { ui.engine.EV_TICK } else { kind }

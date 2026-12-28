@@ -5,50 +5,43 @@ namespace app
 @derive(Copy, Eq)
 pub enum Msg {
     Add
-    Theme
     /// Something for OneVein. Pass it on in `on`.
     Vein(vein.Event)
 }
 
 /// Everything the app remembers.
 pub struct State {
-    /// What OneVein knows about the device. The platform fills it in.
-    env: vein.Env = vein.Env {}
+    /// What OneVein knows about the device.
+    env: vein.Env
     count: u64 = 0
-    light: bool = false
 }
 
 /// The state the app starts with.
-pub fn State.new() -> State { State {} }
-
-/// Light or dark, for the parts the platform draws.
-pub fn theme(s: State) -> ui.tokens.Theme { if s.light { .Light } else { .Dark } }
+pub fn State.new(move env: vein.Env) -> State { State { env: move env } }
 
 /// Changes the state when something happens.
 pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match msg {
         .Add => s.count += 1
-        .Theme => s.light = !s.light
         .Vein(e) => s.env.on(e)
     }
 }
 
 /// Draws the screen from the state.
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = if s.light { ui.Theme.light() } else { ui.Theme.dark() }
-    let kit = theme(s)
+    // These are light or dark, as the device is.
+    let t = s.env.colours()
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: s.env.bottom + 20.0, left: 20.0 } })
     let big = v.style(ui.Style { font: ui.Font.aligned(64.0, ui.FACE_SEMIBOLD, .Center) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
         v.col("page", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: pad }) { mut v =>
-            ui.kit.switch(mut v, "light", "Light theme", s.light, .Theme, kit)
             v.space()
             v.text_box("count", "${s.count}", .Fill, .Hug, big)
             v.text("hint", "Change app/app.blood to make this app yours.", muted)
             v.space()
-            ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary, fill: true }, kit, .Add)
+            vein.button(mut v, s.env, "add", "Add one", .Main, .Add)
         }
     }
 }

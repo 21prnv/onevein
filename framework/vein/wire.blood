@@ -1,0 +1,57 @@
+/// Messages between the app and the device it runs on. Each is a name with some parts, and travels as
+/// bytes: how many parts, then the length and the bytes of each. All numbers are 32-bit, lowest byte first.
+namespace vein
+
+pub struct Message { parts: Vec<Vec<u8>> }
+
+pub fn Message.new(name: str) -> Message { Message { parts: [std.bytes.of_str(name)] } }
+
+/// Adds a part.
+pub fn Message.add(mut m: Message, part: str) { m.parts.push(std.bytes.of_str(part)) }
+
+/// Part `i` as text. Part 0 is the name. It is empty if there is no such part, or if it is not text.
+pub fn Message.text(m: Message, i: u64) -> str {
+    if i >= m.parts.len() { return "" }
+    let text = std.text.from_utf8_slice(m.parts[i].view_of()) catch { _ => return "" }
+    text.clone()
+}
+
+pub fn Message.pack(m: Message) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put(mut out, m.parts.len())
+    for part in m.parts {
+        put(mut out, part.len())
+        for b in part { out.push(b) }
+    }
+    out
+}
+
+/// Reads messages that follow each other. It stops at the first one that is cut short.
+pub fn unpack(bytes: [u8]) -> Vec<Message> {
+    let out: Vec<Message> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let .Some(count) = take(bytes, mut at) else { return out }
+        let m = Message { parts: [] }
+        for _ in 0..count {
+            let .Some(size) = take(bytes, mut at) else { return out }
+            if size > bytes.len() - at { return out }
+            let part: Vec<u8> = []
+            for i in at..at + size { part.push(bytes[i]) }
+            at += size
+            m.parts.push(move part)
+        }
+        out.push(move m)
+    }
+    out
+}
+
+fn put(mut out: Vec<u8>, n: u64) { for shift in [0u64, 8, 16, 24] { out.push(((n >> shift) & 255).to_u8()) } }
+
+fn take(bytes: [u8], mut at: u64) -> Option<u64> {
+    if bytes.len() - at < 4 { return .None }
+    let n: u64 = 0
+    for i in 0..4u64 { n = n | (bytes[at + i].to_u64() << (i * 8)) }
+    at += 4
+    .Some(n)
+}

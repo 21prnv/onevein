@@ -6,21 +6,40 @@ const HEIGHT: f32 = 760.0
 /// The Mac draws its window buttons over the top of the page.
 const TITLE_BAR: f32 = 20.0
 
-pub fn main() -> u8 { provide { ui.WindowHost } { run() } }
+/// The Mac. See `device.m`.
+extern service Device {
+    fn first(mut out: [u8]) -> u64 = "onevein_first"
+    fn next(mut out: [u8]) -> u64 = "onevein_next"
+    fn call(messages: [u8]) = "onevein_call"
+}
 
-fn run() -> u8 needs { ui.WindowHost } {
-    let h = host.start(.Mac)
+pub fn main() -> u8 { provide { ui.WindowHost, Device } { run() } }
+
+fn run() -> u8 needs { ui.WindowHost, Device } {
+    let first = host.room(0)
+    // The first call only tells the size.
+    first = host.room(Device.first(mut first))
+    let _ = Device.first(mut first)
+    let h = host.start(.Mac, first.view_of())
     h.model.env.top = TITLE_BAR
-    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, app.theme(h.model), .Standard {})
+    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, h.model.env.theme(), .Standard {})
     if !sh.is_open() { return 2 }
     defer sh.close()
     let w = ui.Scene.new<app.Msg>(WIDTH, HEIGHT)
     let events: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
-    let light = app.theme(h.model) is .Light
+    let light = h.model.env.theme() is .Light
     loop {
-        if light != (app.theme(h.model) is .Light) {
+        let news = host.room(0)
+        let size = Device.next(mut news)
+        if size > 0 {
+            news = host.room(size)
+            let _ = Device.next(mut news)
+            h.model.env.hear(news.view_of())
+            w.invalidate()
+        }
+        if light != (h.model.env.theme() is .Light) {
             light = !light
-            let _ = sh.set_theme(app.theme(h.model))
+            let _ = sh.set_theme(h.model.env.theme())
         }
         let kind = w.step_host_with(h.model, mut sh, app.draw)
         let active = w.wants_frame() || h.busy()
@@ -28,6 +47,8 @@ fn run() -> u8 needs { ui.WindowHost } {
             let _ = sh.present(mut w, kind, active)
         }
         if w.quit { return 0 }
+        let calls = h.calls()
+        if calls.len() > 0 { Device.call(calls.view_of()) }
         let n = sh.poll_window(wait_ms(w, h.busy()), mut events, mut w, ui.OutlineText {})
         for i in 0..n { if !route(mut h, mut w, mut sh, events[i]) { return 0 } }
         // A turn is one frame, so scrolls that came in during it go to the app now.
