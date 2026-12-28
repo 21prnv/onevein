@@ -6,6 +6,7 @@ const HELP: str = "OneVein: one app for Mac, web, iPhone and Android, written in
   onevein create <folder>          Make a new app
   onevein run [mac|web|ios|android]    Build the app and open it (mac if you name none)
   onevein build [mac|web|ios|android]  Build the app (all four if you name none)
+  onevein test                     Run the app's tests
 
 Options
   --id com.company.app   create: the app's ID in the stores
@@ -13,7 +14,7 @@ Options
   --port 4820            run web: the port to use
   --no-open              run web: do not open the browser
 
-Use run and build inside your app's folder."
+Use run, build and test inside your app's folder."
 
 /// Why a job stopped, in words the user can act on.
 @derive(Eq, Show)
@@ -77,6 +78,7 @@ fn start(words: Vec<str>) needs { std.sys.Host } fails { Stop } {
         "create" => create(args)?
         "build" => build(args)?
         "run" => run(args)?
+        "test" => test_app()?
         _ => fail Stop { message: "There is no command \"${args.verb}\". Try: onevein help" }
     }
 }

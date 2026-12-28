@@ -1,4 +1,4 @@
-namespace shared
+namespace vein
 
 /// Adds up scrolling so the app gets it once a frame. `ui` drops a scroll when the row under the
 /// finger has left the list since the last frame, which cuts a fast flick short on a slow phone.

@@ -6,7 +6,7 @@ extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_vi
 struct Live {
     model: app.State
     surface: ui.android.Surface<app.Msg>
-    wheel: shared.Wheel = shared.Wheel {}
+    wheel: vein.Wheel = vein.Wheel {}
     /// The last scroll changed nothing, so the list is at its end.
     at_end: bool = false
 }

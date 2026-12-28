@@ -6,7 +6,7 @@ fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") c
 
 fn about(e: std.sys.IoError) -> Stop { Stop { message: "${e.path}: ${e.kind.message()}" } }
 
-/// OneVein's own folder, which holds `bin` and `template`.
+/// OneVein's own folder, which holds `bin`, `framework` and `template`.
 fn home() -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     let me = std.sys.Fs.resolve(std.sys.Process.self_path()?)? catch { e => fail about(e) }
     let bin = std.path.parent(me) catch { _ => "." }
@@ -48,6 +48,24 @@ fn copy_all(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
     }
 }
 
+/// Makes the folder `to` the same as `from`. Files that already match are left alone, so Blood does
+/// not build them again. What a build put in `native` or in `info.blood` stays.
+fn mirror(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+    new_folder(to)?
+    let names: Vec<str> = ["native", "info.blood"]
+    for entry in std.sys.Fs.list(from) catch { e => fail about(e) } {
+        let (a, b) = ("$from/${entry.name}", "$to/${entry.name}")
+        names.push(entry.name.clone())
+        if entry.kind == .Dir { mirror(a, b)?; continue }
+        let new = std.sys.Fs.read(a) catch { e => fail about(e) }
+        let old: Vec<u8> = std.sys.Fs.read(b) catch { _ => [] }
+        if old != new { put(b, new)? }
+    }
+    for entry in std.sys.Fs.list(to) catch { e => fail about(e) } {
+        if !names.any(|n| n == entry.name) { std.sys.Fs.remove_tree("$to/${entry.name}") catch { e => fail about(e) } }
+    }
+}
+
 /// Runs `program` and returns what it printed. If it fails, the user sees all of its output.
 fn call(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Stop } {
     let out = attempt(program, args) catch {
@@ -68,7 +86,7 @@ fn works(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
 }
 
 /// Runs Blood's own command, with `settings` such as `BLOOD_CC=clang` added to the environment.
-fn blood(settings: Vec<str>, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn blood(settings: Vec<str>, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let mine = "${user_home()}/.blood/bin/blood"
     let program = if works("blood", ["-V"]) { "blood" } else if is_there(mine) { mine } else {
         fail Stop { message: "Blood is not installed. Get version 0.0.25 from github.com/anomalyco/blood/releases" }
@@ -78,6 +96,7 @@ fn blood(settings: Vec<str>, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, st
     for a in args { all.push(a.clone()) }
     let out = attempt("env", all) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${out.stdout}${out.stderr}\nBlood could not finish. The reason is above." } }
+    out.stdout
 }
 
 fn user_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }

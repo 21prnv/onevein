@@ -2,6 +2,8 @@
 namespace onevein
 
 const SETTINGS: str = "onevein.json"
+/// Where an app keeps its copy of the framework.
+const FRAMEWORK: str = ".onevein"
 
 /// What `onevein.json` holds.
 @derive(std.Json, Eq, Show)
@@ -63,11 +65,12 @@ pub fn escape_xml(text: str) -> str {
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
-/// Gives the Mac app its name, which its code needs for the window.
-fn Project.write_info(p: Project, folder: str) needs { std.sys.Fs } fails { Stop } {
+/// Puts this version of the framework in the app at `folder`, with the app's name for the Mac window.
+fn Project.sync(p: Project, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    mirror("${home()?}/framework", "$folder/$FRAMEWORK")?
     let name = p.name.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
     let text = "// Written by `onevein` from onevein.json.\nnamespace mac\n\nconst NAME: str = \"$name\"\n"
-    let path = "$folder/platforms/mac/info.blood"
+    let path = "$folder/$FRAMEWORK/mac/info.blood"
     let old = std.sys.Fs.read_text(path) catch { _ => "" }
     if old != text { write(path, text)? }
 }
@@ -104,6 +107,6 @@ fn create(args: Args) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails
     copy_all("${home()?}/template", folder)?
     let json = std.json.format_pretty(std.json.encode(p)) catch { _ => std.json.encode(p) }
     write("$folder/$SETTINGS", "$json\n")?
-    p.write_info(folder)?
+    p.sync(folder)?
     say("Made ${p.name} in $folder. Your code is in $folder/app/app.blood.\n\nStart it with:\n  cd $folder\n  onevein run")
 }
