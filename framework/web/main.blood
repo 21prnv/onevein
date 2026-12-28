@@ -2,14 +2,14 @@
 namespace web
 
 struct State {
-    model: app.State
+    host: host.Host
     surface: ui.web.Surface<app.Msg>
 }
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
-        model: app.State.new()
+        host: host.start(.Web)
         surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
     })
 }
@@ -17,20 +17,32 @@ pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
 @export("close_surface")
 pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }
 
-fn on(mut s: app.State, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
-    app.on(mut s, move msg, mut cmds)
-    move cmds
-}
-
+/// The page draws after every step, so every event is handled at once.
 @export("step_surface")
 pub fn step_surface(
     handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
 ) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.shell.core.theme = app.theme(s.model)
-    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, app.draw, on)
-    ui.web.write_header(h, mut header)
+    s.surface.shell.core.theme = app.theme(s.host.model)
+    let held = s.surface.win.is_dragging()
+    // The page asks for the next frame of an animation with an empty event.
+    let kind = if kind == 0 { ui.engine.EV_TICK } else { kind }
+    let events = s.host.touch.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, held)
+    // A step has to run for the page to draw, even when the app gets nothing.
+    if events.len() == 0 { events.push(ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: now_ns }) }
+    let last = events.len() - 1
+    for i in 0..events.len() {
+        let ev = events[i]
+        s.host.before(ev, mut s.surface.win)
+        let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, app.draw, host.on)
+        s.host.after(ev, s.surface.win.slab.ran.len() > 0)
+        if i == last {
+            if s.host.busy() { h.wakeup = .Now }
+            return ui.web.write_header(h, mut header)
+        }
+    }
+    0u32
 }
 
 @export("edit_surface")
@@ -39,7 +51,7 @@ pub fn edit_surface(
 ) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.edit_with(mut s.model, id, time_ns, basis, command, anchor, caret, data, app.draw, on)
+    s.surface.edit_with(mut s.host.model, id, time_ns, basis, command, anchor, caret, data, app.draw, host.on)
 }
 
 // Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`

@@ -1,0 +1,54 @@
+namespace host
+
+/// The running app, and the input on its way to it.
+pub struct Host {
+    model: app.State
+    touch: vein.Touch = vein.Touch {}
+    queue: vein.Queue = vein.Queue {}
+}
+
+/// Starts the app on `platform`.
+pub fn start(platform: vein.Platform) -> Host {
+    let model = app.State.new()
+    model.env.platform = platform
+    Host { model: move model }
+}
+
+/// Handles a message, in the shape the platforms' loops want.
+pub fn on(mut s: app.State, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
+    app.on(mut s, move msg, mut cmds)
+    move cmds
+}
+
+/// Takes a raw event from the platform and returns the ones to route now. Scrolls wait for the next
+/// frame, so a slow frame can not lose any. `held` means a control follows the finger.
+pub fn Host.read(mut h: Host, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
+    // A finger that lands on a moving list only holds it.
+    if ev.kind == ui.engine.EV_DOWN && ev.mods & vein.FINGER != 0 && h.model.env.moving() { h.touch.gliding = true }
+    let only_scrolls = true
+    for e in h.touch.read(ev, held) {
+        if e.kind != ui.engine.EV_SCROLL { only_scrolls = false }
+        h.queue.add(e)
+    }
+    if only_scrolls { [] } else { h.queue.take() }
+}
+
+/// Runs before `ev` is routed.
+pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg>) {
+    let was = h.model.env.moving()
+    h.model.env.note(ev)
+    if ev.kind == ui.engine.EV_TICK && h.model.env.tick(ev.t_ns) { w.invalidate() }
+    if h.model.env.moving() != was { w.invalidate() }
+}
+
+/// Runs after `ev` was routed. `changed` is whether that changed the screen. A glide that has nothing
+/// left to move ends here.
+pub fn Host.after(mut h: Host, ev: ui.engine.HostEvent, changed: bool) {
+    if ev.kind != ui.engine.EV_SCROLL || !h.touch.gliding || (ev.a == 0 && ev.b == 0) { return }
+    if changed && !h.model.env.spent() { return }
+    h.touch.stop()
+    h.model.env.gliding = false
+}
+
+/// Whether the platform has to keep asking for frames.
+pub fn Host.busy(h: Host) -> bool { h.queue.waiting() || h.touch.gliding || h.model.env.moving() }

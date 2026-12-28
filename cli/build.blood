@@ -24,7 +24,7 @@ fn Project.build_for(p: Project, platform: str) -> str needs { std.sys.Env, std.
     }
     say("Building ${p.name} for $platform...")
     let start = std.perf.now_ns()
-    p.sync(".")?
+    p.refresh()?
     let kit = Kit.open()?
     empty_folder("build/$platform")?
     new_folder("build/.work/$platform")?
@@ -72,7 +72,7 @@ fn Project.fill_file(p: Project, from: str, to: str) needs { std.sys.Fs } fails 
 
 /// Runs the app's tests.
 fn test_app() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    Project.open()?.sync(".")?
+    Project.open()?.refresh()?
     say(blood([], ["test"])?.trim())
 }
 
@@ -96,7 +96,10 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
         settings = ["BLOOD_CC=$tools/clang", "BLOOD_WASM_LD=$tools/wasm-ld"]
     }
     let _ = blood(settings, ["build", "web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"])?
-    for name in ["abi", "trap", "host", "window", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
+    for name in ["abi", "trap", "host", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
+    // `host.js` loads `window.js`, so OneVein's own goes there and loads Blood's.
+    copy("${kit.web}/js/window.js", "$out/blood_window.js")?
+    copy("$FRAMEWORK/web/window.js", "$out/window.js")?
     copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
     p.fill_file("platforms/web/index.html", "$out/index.html")?
     out
@@ -112,7 +115,7 @@ fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     let _ = blood([], ["build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$work/BloodApp.h", "-o", "$work/libapp.a"])?
     let args: Vec<str> = [
         "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios$OLDEST_IOS-simulator", "-O2", "-fobjc-arc", "-fmodules",
-        "-I$work", "-I${kit.ui}/ios", "$FRAMEWORK/ios/main.m", "${kit.ui}/ios/BloodViewController.m", "${kit.ui}/mac/metal_mac.m",
+        "-I$work", "-I${kit.ui}", "$FRAMEWORK/ios/main.m", "$FRAMEWORK/ios/OneVeinController.m", "${kit.ui}/mac/metal_mac.m",
         "$work/libapp.a", "-lz", "-lc++", "-o", "$app/App",
     ]
     for name in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface"] {

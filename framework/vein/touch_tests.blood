@@ -1,0 +1,112 @@
+namespace vein
+
+const MS: u64 = 1_000_000
+
+fn finger(kind: u32, x: i32, y: i32, ms: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods: FINGER, a: x * 16, b: y * 16, t_ns: ms * MS }
+}
+
+fn tick(ms: u64) -> ui.engine.HostEvent { ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0, a: 0, b: 0, t_ns: ms * MS } }
+
+/// Swipes up 20 points every 10 ms and lets go.
+fn swipe(mut t: Touch, from_ms: u64) -> Vec<ui.engine.HostEvent> {
+    let out = t.read(finger(ui.engine.EV_DOWN, 100, 600, from_ms), false)
+    for i in 1..6u64 { for e in t.read(finger(ui.engine.EV_MOVE, 100, 600 - i.to_i32() * 20, from_ms + i * 10), false) { out.push(e) } }
+    for e in t.read(finger(ui.engine.EV_UP, 100, 500, from_ms + 51), false) { out.push(e) }
+    out
+}
+
+test "a tap stays a tap, even with a shaky finger" {
+    let t = Touch {}
+    let down = t.read(finger(ui.engine.EV_DOWN, 50, 50, 0), false)
+    assert down.len() == 1 && down[0].kind == ui.engine.EV_DOWN && down[0].mods == 0
+    assert t.read(finger(ui.engine.EV_MOVE, 52, 54, 20), false).len() == 0
+    let up = t.read(finger(ui.engine.EV_UP, 52, 54, 60), false)
+    assert up.len() == 1 && up[0].kind == ui.engine.EV_UP && !t.gliding
+}
+
+test "a swipe cancels the press, scrolls, and glides" {
+    let t = Touch {}
+    let out = swipe(mut t, 0)
+    assert out[1].kind == ui.engine.EV_BLUR
+    assert ui.engine.wheel_phase(out[2].mods) is .Began
+    // 100 points, less the 8 it took to tell a swipe from a tap.
+    let moved: i32 = 0
+    for e in out { if e.kind == ui.engine.EV_SCROLL { moved += e.b } }
+    assert moved == -92 * 16
+    assert t.gliding
+    let far: i32 = 0
+    let now: u64 = 51
+    let last: i32 = 0
+    for _ in 0..600u64 {
+        now += 16
+        let events = t.read(tick(now), false)
+        if events.len() == 2 {
+            far += events[0].b
+            assert last == 0 || events[0].b.abs() <= last.abs() + 1
+            last = events[0].b
+        }
+    }
+    // 2000 points a second glides about 1000 points, as on the iPhone.
+    assert !t.gliding && far < -900 * 16 && far > -1010 * 16
+}
+
+test "a finger that rests before it lifts leaves no glide" {
+    let t = Touch {}
+    let _ = t.read(finger(ui.engine.EV_DOWN, 100, 600, 0), false)
+    let _ = t.read(finger(ui.engine.EV_MOVE, 100, 500, 30), false)
+    let _ = t.read(finger(ui.engine.EV_UP, 100, 500, 400), false)
+    assert !t.gliding
+}
+
+test "touching a gliding list stops it and taps nothing" {
+    let t = Touch {}
+    let _ = swipe(mut t, 0)
+    assert t.gliding
+    let down = t.read(finger(ui.engine.EV_DOWN, 100, 300, 200), false)
+    assert !t.gliding && down.len() == 2 && down[0].kind == ui.engine.EV_SCROLL && down[1].kind == ui.engine.EV_MOVE
+    let up = t.read(finger(ui.engine.EV_UP, 100, 300, 260), false)
+    assert up.len() == 1 && up[0].kind == ui.engine.EV_MOVE
+}
+
+test "touches that arrive all at once do not make a wild glide" {
+    let t = Touch {}
+    let _ = t.read(finger(ui.engine.EV_DOWN, 100, 800, 0), false)
+    for i in 1..5u64 { let _ = t.read(finger(ui.engine.EV_MOVE, 100, 800 - i.to_i32() * 100, i), false) }
+    let _ = t.read(finger(ui.engine.EV_UP, 100, 400, 5), false)
+    assert t.gliding && t.vy == -FASTEST
+}
+
+test "on Android a press that stops the glide is not a tap, and the next one is" {
+    let t = Touch {}
+    let press = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 160, b: 160, t_ns: 5 * MS }
+    let lift = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..press }
+    assert t.read(scroll(.None, .Cancelled, 0.0, 0.0, 5 * MS), false).len() == 1
+    assert t.read(press, false)[0].kind == ui.engine.EV_MOVE
+    assert t.read(lift, false)[0].kind == ui.engine.EV_MOVE
+    let next = ui.engine.HostEvent { t_ns: 900 * MS, ..press }
+    assert t.read(next, false)[0].kind == ui.engine.EV_DOWN
+    assert t.read(lift, false)[0].kind == ui.engine.EV_UP
+}
+
+test "a slider keeps the finger" {
+    let t = Touch {}
+    let _ = t.read(finger(ui.engine.EV_DOWN, 100, 100, 0), true)
+    let out = t.read(finger(ui.engine.EV_MOVE, 180, 100, 30), true)
+    assert out.len() == 1 && out[0].kind == ui.engine.EV_MOVE && out[0].mods == 0
+}
+
+test "a mouse is left alone" {
+    let t = Touch {}
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 1, a: 5, b: 5, t_ns: 0 }
+    assert t.read(ev, false)[0].mods == 1 && t.stage is .Up
+}
+
+test "scrolls that wait for a frame are joined, and keep their order" {
+    let q = Queue {}
+    for _ in 0..3u64 { q.add(scroll(.Changed, .None, 0.0, -500.0, 1)) }
+    q.add(scroll(.Ended, .None, 0.0, 0.0, 2))
+    let out = q.take()
+    assert out.len() == 2 && out[0].b == -1500 && ui.engine.wheel_phase(out[1].mods) is .Ended
+    assert !q.waiting()
+}

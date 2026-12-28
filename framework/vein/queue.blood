@@ -1,0 +1,25 @@
+namespace vein
+
+/// Holds scrolls until the next frame and joins the ones that belong together. `ui` drops a scroll
+/// when the row under the finger has left the list since the last frame, which would cut a fast
+/// flick short.
+pub struct Queue { events: Vec<ui.engine.HostEvent> = [] }
+
+/// Keeps `ev` for later.
+pub fn Queue.add(mut q: Queue, ev: ui.engine.HostEvent) {
+    let n = q.events.len()
+    if ev.kind == ui.engine.EV_SCROLL && n > 0 {
+        let last = q.events[n - 1]
+        if last.kind == ui.engine.EV_SCROLL && last.mods == ev.mods {
+            q.events[n - 1] = ui.engine.HostEvent { a: last.a + ev.a, b: last.b + ev.b, ..ev }
+            return
+        }
+    }
+    q.events.push(ev)
+}
+
+/// Whether anything waits.
+pub fn Queue.waiting(q: Queue) -> bool { q.events.len() > 0 }
+
+/// Everything that waited, in order.
+pub fn Queue.take(mut q: Queue) -> Vec<ui.engine.HostEvent> { std.mem.replace(mut q.events, []) }

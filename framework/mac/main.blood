@@ -1,56 +1,56 @@
-/// Runs the app in a Mac window. The loop is `ui.app.run`, plus the app's own theme.
+/// Runs the app in a Mac window.
 namespace mac
 
+const WIDTH: f32 = 420.0
+const HEIGHT: f32 = 760.0
 /// The Mac draws its window buttons over the top of the page.
 const TITLE_BAR: f32 = 20.0
 
-pub fn main() -> u8 {
-    provide { ui.WindowHost } { run(app.State { top: TITLE_BAR, ..app.State.new() }) }
+pub fn main() -> u8 { provide { ui.WindowHost } { run() } }
+
+fn run() -> u8 needs { ui.WindowHost } {
+    let h = host.start(.Mac)
+    h.model.env.top = TITLE_BAR
+    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, app.theme(h.model), .Standard {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let w = ui.Scene.new<app.Msg>(WIDTH, HEIGHT)
+    let events: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    let light = app.theme(h.model) is .Light
+    loop {
+        if light != (app.theme(h.model) is .Light) {
+            light = !light
+            let _ = sh.set_theme(app.theme(h.model))
+        }
+        let kind = w.step_host_with(h.model, mut sh, app.draw)
+        let active = w.wants_frame() || h.busy()
+        if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+            let _ = sh.present(mut w, kind, active)
+        }
+        if w.quit { return 0 }
+        let n = sh.poll_window(wait_ms(w, h.busy()), mut events, mut w, ui.OutlineText {})
+        for i in 0..n { if !route(mut h, mut w, mut sh, events[i]) { return 0 } }
+        // A turn is one frame, so scrolls that came in during it go to the app now.
+        for ev in h.queue.take() { if !send(mut h, mut w, mut sh, ev) { return 0 } }
+    }
 }
 
-fn run(move first: app.State) -> u8 needs { ui.WindowHost } {
-    let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
-    defer r.close()
-    let s = move first
-    let opened = false
-    while !r.should_exit() {
-        r.sh.clear()
-        r.sh.window_with(ui.app.MAIN, NAME, ui.app.WindowSpec {
-            theme: app.theme(s)
-            ..ui.app.WindowSpec.standard(420.0, 760.0)
-        })
-        r.reconcile_windows()
-        if !opened {
-            if !r.is_open(ui.app.MAIN) { return 2 }
-            opened = true
-        }
-        let pump = r.begin_pre_shell()
-        loop {
-            match move pump {
-                .Done => {
-                    if r.is_post_route() { break }
-                    if r.check_quit_after_step() { return 0 }
-                    let quit = r.maybe_queue_quit()
-                    if !(quit is .Done) { pump = move quit; continue }
-                    r.reconcile_wakes()
-                    r.begin_post_route()
-                    pump = r.poll_and_begin_route()
-                }
-                .Draw { slot } => {
-                    if r.take_slot(slot) is .Some(lw) {
-                        defer r.restore_slot(slot, move lw)
-                        app.draw(s, mut lw.session.scene.draft)
-                    }
-                    pump = r.after_draw()
-                }
-                .On { slot, msg } => {
-                    let sink = r.begin_on_any(slot)
-                    app.on(mut s, move msg, mut sink)
-                    pump = r.end_on_any(slot, move sink)
-                }
-                .ShellChange { .. } => pump = .Done
-            }
-        }
-    }
-    0
+/// How long the window may sleep before there is something to do.
+fn wait_ms(w: ui.Scene<app.Msg>, busy: bool) -> u64 {
+    if busy || w.wants_frame_now() { return 16 }
+    let .Some(due) = w.next_deadline_ns() else { return 60_000 }
+    if due <= w.now_ns { 0 } else { (due - w.now_ns) / 1_000_000 + 1 }
+}
+
+/// Returns false when the window should close.
+fn route(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    for e in h.read(ev, w.is_dragging()) { if !send(mut h, mut w, mut sh, e) { return false } }
+    true
+}
+
+fn send(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    h.before(ev, mut w)
+    let alive = ui.engine.route_event_step_with(mut sh, ev, mut w, mut h.model, app.draw, host.on)
+    h.after(ev, w.wants_frame())
+    alive
 }
