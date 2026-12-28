@@ -1,0 +1,147 @@
+/// The app's icon. `icon.png` is one square picture. Every platform gets the sizes and the shape it wants.
+namespace onevein
+
+const ICON: str = "icon.png"
+/// Another number makes all icons again, for when this file makes them in another way.
+const RECIPE: str = "1"
+
+/// The folder with the icons for `platform`. Making them takes a moment, so it only happens when `icon.png`
+/// is another one than the last time.
+fn icons(platform: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let path = if is_there(ICON) { ICON } else { "${home()?}/template/$ICON" }
+    let bytes = std.sys.Fs.read(path) catch { e => fail about(e) }
+    let folder = "build/.work/icons$RECIPE/$platform"
+    let last = std.sys.Fs.read("$folder/from.png") catch { _ => Vec.new() }
+    if last == bytes { return folder }
+    let icon = image.decode(bytes.view_of(), image.Caps {}) catch { _ => fail Stop { message: "$path is not a picture that onevein can read. Save it as a PNG." } }
+    if icon.w != icon.h { fail Stop { message: "$path is ${icon.w} by ${icon.h}. It must be square, and 1024 by 1024 is best." } }
+    empty_folder(folder)?
+    match platform {
+        "mac" => save("$folder/AppIcon.icns", icns(icon)?)?
+        "web" => web_icons(icon, folder)?
+        "ios" => ios_icons(icon, folder)?
+        _ => {
+            new_folder("$folder/res/mipmap-xxxhdpi")?
+            save("$folder/res/mipmap-xxxhdpi/icon_front.png", png(spread(icon)?)?)?
+        }
+    }
+    save("$folder/from.png", bytes)?
+    folder
+}
+
+fn save(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write(path, bytes) catch { e => fail about(e) }
+}
+
+const SPOILED: Stop = Stop { message: "The icon could not be made from icon.png." }
+
+fn png(picture: image.Image) -> Vec<u8> fails { Stop } { image.png_encode(picture) catch { _ => fail SPOILED } }
+
+fn sized(icon: image.Image, side: u32) -> image.Image fails { Stop } { image.resize(icon, side, side) catch { _ => fail SPOILED } }
+
+/// The icon without see-through parts, which Apple does not take.
+fn full(icon: image.Image, side: u32) -> image.Image fails { Stop } {
+    let small = sized(icon, side)?
+    image.flatten_rgba(small, 0xffffff) catch { _ => fail SPOILED }
+}
+
+/// The icon with round corners, on a see-through square of `side` pixels, with `margin` pixels around it.
+pub fn round(icon: image.Image, side: u32, margin: f32) -> image.Image fails { Stop } {
+    let inner = side.to_f32() - margin * 2.0
+    let body = sized(icon, (inner + 0.5).to_u32())?
+    let out = image.Image { w: side, h: side, pixels: Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8) }
+    let (half, corner) = (inner / 2.0, inner * 0.225)
+    for y in 0..side { for x in 0..side {
+        // How far the middle of this pixel is outside the shape. Below 0, it is inside.
+        let dx = std.num.max((x.to_f32() + 0.5 - side.to_f32() / 2.0).abs() - half + corner, 0.0)
+        let dy = std.num.max((y.to_f32() + 0.5 - side.to_f32() / 2.0).abs() - half + corner, 0.0)
+        let cover = (corner - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
+        if cover > 0.0 {
+            let from = at(body, x.to_f32() - margin, y.to_f32() - margin)
+            let to = (y.to_u64() * side.to_u64() + x.to_u64()) * 4
+            for i in 0..3u64 { out.pixels[to + i] = body.pixels[from + i] }
+            out.pixels[to + 3] = (body.pixels[from + 3].to_f32() * cover + 0.5).to_u8()
+        }
+    } }
+    out
+}
+
+/// Where the pixel at `x`, `y` starts. Outside the picture, it is the nearest one of its edge.
+fn at(picture: image.Image, x: f32, y: f32) -> u64 {
+    let last = (picture.w - 1).to_f32()
+    ((y + 0.5).clamp(0.0, last).to_u64() * picture.w.to_u64() + (x + 0.5).clamp(0.0, last).to_u64()) * 4
+}
+
+/// The icon for Android, which cuts its own shape out of the middle two thirds, and moves the rest into
+/// sight for an effect. The edge of the icon goes on there.
+pub fn spread(icon: image.Image) -> image.Image fails { Stop } {
+    let body = sized(icon, 288)?
+    let out = image.Image { w: 432, h: 432, pixels: Vec.filled(432 * 432 * 4, 0u8) }
+    for y in 0..432u64 { for x in 0..432u64 {
+        let from = at(body, x.to_f32() - 72.0, y.to_f32() - 72.0)
+        for i in 0..4u64 { out.pixels[(y * 432 + x) * 4 + i] = body.pixels[from + i] }
+    } }
+    out
+}
+
+/// The Mac's icon file: a name of four letters and the length before each PNG.
+fn icns(icon: image.Image) -> Vec<u8> fails { Stop } {
+    let all: Vec<u8> = []
+    for (side, names) in [(16u32, "icp4"), (32, "icp5 ic11"), (64, "ic12"), (128, "ic07"), (256, "ic08 ic13"), (512, "ic09 ic14"), (1024, "ic10")] {
+        // Apple's shape is 824 of 1024 pixels wide.
+        let picture = png(round(icon, side, side.to_f32() * 100.0 / 1024.0)?)?
+        for name in names.split(" ") { entry(mut all, name, picture.view_of()) }
+    }
+    let out: Vec<u8> = []
+    entry(mut out, "icns", all.view_of())
+    out
+}
+
+fn entry(mut out: Vec<u8>, name: str, bytes: [u8]) {
+    out.push_bytes(std.bytes.of_str(name))
+    let length = bytes.len + 8
+    for shift in [24u64, 16, 8, 0] { out.push(((length >> shift) & 255).to_u8()) }
+    out.push_bytes(bytes)
+}
+
+/// Xcode's own tool makes the file that the iPhone and the App Store want.
+fn ios_icons(icon: image.Image, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let info = "\"info\": { \"author\": \"xcode\", \"version\": 1 }"
+    let set = "$folder/Icons.xcassets/AppIcon.appiconset"
+    new_folder(set)?
+    new_folder("$folder/app")?
+    write("$folder/Icons.xcassets/Contents.json", "{ $info }")?
+    write("$set/Contents.json", "{ \"images\": [{ \"filename\": \"icon.png\", \"idiom\": \"universal\", \"platform\": \"ios\", \"size\": \"1024x1024\" }], $info }")?
+    save("$set/icon.png", png(full(icon, 1024)?)?)?
+    let _ = call("xcrun", [
+        "actool", "$folder/Icons.xcassets", "--compile", "$folder/app", "--platform", "iphonesimulator", "--minimum-deployment-target", OLDEST_IOS,
+        "--app-icon", "AppIcon", "--output-partial-info-plist", "$folder/info.plist",
+    ])?
+}
+
+fn web_icons(icon: image.Image, folder: str) needs { std.sys.Fs } fails { Stop } {
+    for side in [64u32, 192, 512] { save("$folder/icon-$side.png", png(round(icon, side, 0.0)?)?)? }
+    // Phones cut their own shape out of these.
+    save("$folder/icon-apple.png", png(full(icon, 180)?)?)?
+    save("$folder/icon-full.png", png(full(icon, 512)?)?)?
+}
+
+/// What a browser needs to know to install the page as an app.
+@derive(std.Json)
+struct WebApp {
+    name: str
+    start_url: str = "."
+    display: str = "standalone"
+    icons: Vec<WebIcon>
+}
+
+@derive(std.Json)
+struct WebIcon { src: str, sizes: str, purpose: str = "any" }
+
+fn Project.web_app(p: Project) -> str {
+    std.json.encode(WebApp { name: p.name.clone(), icons: [
+        WebIcon { src: "icon-192.png", sizes: "192x192" }
+        WebIcon { src: "icon-512.png", sizes: "512x512" }
+        WebIcon { src: "icon-full.png", sizes: "512x512", purpose: "maskable" }
+    ] })
+}

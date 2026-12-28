@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the phone shows while the app starts. An app can have its own values in platforms/android/res. -->
+<resources>
+    <color name="onevein_paper">#ffffff</color>
+    <bool name="onevein_light">true</bool>
+    <style name="OneVein" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/onevein_paper</item>
+        <item name="android:windowSplashScreenBackground">@color/onevein_paper</item>
+        <item name="android:windowLightStatusBar">@bool/onevein_light</item>
+        <item name="android:windowLightNavigationBar">@bool/onevein_light</item>
+    </style>
+</resources>
