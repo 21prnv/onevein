@@ -1,10 +1,11 @@
 /// The weather in any city, from open-meteo.com. It shows how an app asks a server for something and what
-/// it does until the answer is there.
+/// it does until the answer is there, and how it finds out where the user is.
 namespace app
 
 pub enum Msg {
     Write(str)
     Find
+    Here
     Retry
     Vein(vein.Event)
 }
@@ -67,17 +68,27 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
         .Write(words) => s.words = move words
         .Find => s.find()
+        .Here => { s.unknown = ""; s.env.locate("here", .Area) }
         .Retry => {
+            if s.env.load("here") is .Failed { s.env.locate("here", .Area) }
             if s.env.load("places") is .Failed { s.find() }
             if s.env.load("weather") is .Failed && s.place is .Some(place) { s.go_to(place.clone()) }
         }
         .Vein(e) => {
             s.env.on(e)
             if e.answers("places") { s.found() }
+            if e.answers("here") && s.env.place("here") is .Some(at) {
+                s.weather = .None
+                // The server does not have to know the street.
+                s.go_to(Place { name: "Where you are", latitude: rough(at.lat), longitude: rough(at.lon) })
+            }
             if e.answers("weather") && s.env.load("weather") is .Done { s.weather = s.env.json<Forecast>("weather") }
         }
     }
 }
+
+/// Leaves out what is less than a kilometre.
+fn rough(degrees: f64) -> f64 { std.f64.round(degrees * 100.0) / 100.0 }
 
 /// Reads which city the server found.
 fn State.found(mut s: State) {
@@ -128,7 +139,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.col("root", ui.Box { h: .Fill, align: .Center, style: root }) { mut v =>
         v.col("page", ui.Box { h: .Fill, gap: 16.0, max_w: 520.0, style: pad }) { mut v =>
             let city = vein.Field { label: "City", hint: "Search for a city", enter: .Search }
-            vein.field(mut v, s.env, "city", s.words, city, |move words| Msg.Write(move words), .Some(.Find))
+            v.row("top", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.col("search", ui.Box { w: .Fill }) { mut v =>
+                    vein.field(mut v, s.env, "city", s.words, city, |move words| Msg.Write(move words), .Some(.Find))
+                }
+                let round = v.style(ui.Style { corners: .Capsule, bg: .Some(t.surface), pressed_bg: .Some(t.border) })
+                v.col("here", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: round }) { mut v =>
+                    vein.icon(mut v, "pin", .Pin, 24.0, t.text)
+                }
+                v.on_click(.Here)
+                v.describe(0, "Weather where I am")
+            }
             message(s, t, mut v)
             if s.place is .Some(place) && s.weather is .Some(w) { weather(place, w, t, mut v) }
         }
@@ -139,9 +160,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 fn message(s: State, t: ui.Theme, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     if !s.unknown.is_empty() { v.text_box("unknown", "There is no city called ${s.unknown}.", .Fill, .Hug, muted) }
-    for key in ["places", "weather"] {
+    for key in ["here", "places", "weather"] {
         match s.env.load(key) {
-            .Waiting => v.text(key, if key == "places" { "Searching..." } else { "Loading the weather..." }, muted)
+            .Waiting => v.text(key, if key == "weather" { "Loading the weather..." } else { "Searching..." }, muted)
             .Failed => v.col(key, ui.Box { gap: 12.0 }) { mut v =>
                 v.text_box("why", s.env.trouble(key), .Fill, .Hug, muted)
                 vein.button(mut v, s.env, "retry", "Try again", .Quiet, .Retry)

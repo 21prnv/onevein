@@ -29,4 +29,10 @@ public final class MainActivity extends Activity {
         super.onActivityResult(code, result, data);
         Photo.back(this, code, result, data);
     }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] what, int[] answers) {
+        super.onRequestPermissionsResult(code, what, answers);
+        Place.decided(this, code);
+    }
 }

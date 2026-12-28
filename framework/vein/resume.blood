@@ -5,7 +5,7 @@ namespace vein
 
 /// The part of an `Env` that goes along.
 @derive(std.Json)
-struct Place {
+struct Stay {
     tab: u64 = 0
     /// The open pages of every tab.
     tabs: Vec<Vec<str>> = []
@@ -20,15 +20,15 @@ struct Rolled { id: u64, offset: f32 }
 @derive(std.Json)
 struct Answer { key: str, status: u32, why: str = "", body: str = "" }
 
-fn Env.place(e: Env) -> Place {
+fn Env.stay(e: Env) -> Stay {
     let answers: Vec<Answer> = []
     for r in e.requests {
-        if r.load is .Waiting { continue }
+        if r.load is .Waiting | .Idle { continue }
         // Anything but text would not come back the same.
         let body = std.text.from_utf8_slice(r.body.view_of()) catch { _ => continue }
         answers.push(Answer { key: r.key.clone(), status: r.status, why: r.why.clone(), body: body.clone() })
     }
-    Place {
+    Stay {
         tab: e.tab
         tabs: [s.pages.clone() for s in e.stacks]
         lists: [Rolled { id: s.id, offset: s.rest() } for s in e.scrolls]
@@ -39,7 +39,7 @@ fn Env.place(e: Env) -> Place {
 /// Where a list stays when nobody pulls it past an end. One that was never on the screen has no end yet.
 fn Scroll.rest(s: Scroll) -> f32 { if s.most > 0.0 { s.offset.clamp(0.0, s.most) } else { std.num.max(s.offset, 0.0) } }
 
-fn Env.at(move p: Place) -> Env {
+fn Env.at(move p: Stay) -> Env {
     let e = Env { tab: p.tab }
     for pages in p.tabs { if !pages.is_empty() { e.stacks.push(Stack { pages: pages.clone() }) } }
     for l in p.lists { e.scrolls.push(Scroll { id: l.id, offset: l.offset }) }
@@ -53,7 +53,7 @@ fn Env.at(move p: Place) -> Env {
 
 /// So an app only has to write `@derive(std.Json)` over its `State`.
 impl std.Json for Env {
-    fn to_json(x: Env, mut out: [u8], mut at: u64) { std.Json.to_json(x.place(), mut out, mut at) }
+    fn to_json(x: Env, mut out: [u8], mut at: u64) { std.Json.to_json(x.stay(), mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Env fails { std.json.Bad } { Env.at(std.Json.from_json(bytes, mut at)?) }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Env fails { std.json.Bad } {
         Env.at(std.Json.from_json_at(bytes, mut at, depth)?)

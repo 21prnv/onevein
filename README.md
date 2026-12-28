@@ -246,6 +246,30 @@ photo until you call `s.env.discard(photo)`.
 
 `examples/photos` uses all of it.
 
+## Where the device is
+
+```blood
+s.env.locate("here", .Area)   // or .Spot
+```
+
+The first time, the device asks the user. The answer comes as an event, like all others:
+
+```blood
+if e.answers("here") && s.env.place("here") is .Some(at) { ... }   // at.lat, at.lon and at.within, in metres
+```
+
+`Area` is the part of town. It is quick, and enough for the weather or for shops nearby. `Spot` is as exact as the
+device can. If there is no place, `s.env.trouble("here")` says why: the user said no, location is turned off, or
+nothing was found within 30 seconds. It is always asked once, and an app can't follow the user.
+
+- **Android** needs a line in `platforms/android/AndroidManifest.xml`, which new apps don't have, because the Play
+  Store shows it to people: `<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />`. For
+  `Spot`, add another one with `ACCESS_FINE_LOCATION`.
+- **iPhone and Mac** show the user why you want to know. The sentence is in the `Info.plist` files in `platforms/`.
+- **The web** only allows it on `https` pages and on your own computer.
+
+`examples/weather` has a button for the weather where you are.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -256,7 +280,7 @@ photo until you call `s.env.discard(photo)`.
 | `framework/mac`, `web`, `ios`, `android` | The code that runs an app on each platform. |
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
-| `examples/weather/` | The weather in any city, from a public server. |
+| `examples/weather/` | The weather in any city and where you are, from a public server. |
 | `examples/photos/` | A gallery of 100 photos from a public server, and your own. |
 
 `bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
@@ -288,7 +312,8 @@ nothing was compared with Flutter.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
-- Not started: location and notifications.
+- Not started: notifications.
+- Following the user's location while they move.
 - Video, and picking more than one photo at a time.
 
 ## License
