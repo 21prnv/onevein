@@ -24,6 +24,7 @@ fn Project.build_for(p: Project, platform: str) -> str needs { std.sys.Env, std.
     }
     say("Building ${p.name} for $platform...")
     let start = std.perf.now_ns()
+    p.sync(".")?
     let kit = Kit.open()?
     empty_folder("build/$platform")?
     new_folder("build/.work/$platform")?
@@ -46,7 +47,7 @@ fn Kit.open() -> Kit needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { 
     let lock = std.sys.Fs.read_text("package.lock") catch { _ => fail Stop { message: "package.lock is missing. Make it with: blood pkg lock" } }
     let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "${user_home()}/.cache/blood/v1/pkgs"
     let kit = Kit { ui: "$store/${locked(lock, "ui")?}", web: "$store/${locked(lock, "ui.web")?}", android: "$store/${locked(lock, "ui.android")?}" }
-    if !is_there(kit.ui) || !is_there(kit.web) || !is_there(kit.android) { blood([], ["pkg", "fetch"])? }
+    if !is_there(kit.ui) || !is_there(kit.web) || !is_there(kit.android) { let _ = blood([], ["pkg", "fetch"])? }
     kit
 }
 
@@ -69,11 +70,16 @@ fn Project.fill_file(p: Project, from: str, to: str) needs { std.sys.Fs } fails 
     write(to, p.fill(text))?
 }
 
+/// Runs the app's tests.
+fn test_app() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    Project.open()?.sync(".")?
+    say(blood([], ["test"])?.trim())
+}
+
 fn Project.build_mac(p: Project) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let app = "build/mac/${p.name}.app"
-    p.write_info(".")?
     new_folder("$app/Contents/MacOS")?
-    blood([], ["build", "mac.main", "-o", "$app/Contents/MacOS/App"])?
+    let _ = blood([], ["build", "mac.main", "-o", "$app/Contents/MacOS/App"])?
     p.fill_file("platforms/mac/Info.plist", "$app/Contents/Info.plist")?
     call("codesign", ["-s", "-", "--force", app.clone()])?
     app
@@ -89,7 +95,7 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
         }
         settings = ["BLOOD_CC=$tools/clang", "BLOOD_WASM_LD=$tools/wasm-ld"]
     }
-    blood(settings, ["build", "web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"])?
+    let _ = blood(settings, ["build", "web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"])?
     for name in ["abi", "trap", "host", "window", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
     copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
     p.fill_file("platforms/web/index.html", "$out/index.html")?
@@ -103,10 +109,10 @@ fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     }
     let (work, app) = ("build/.work/ios", "build/ios/${p.name}.app")
     new_folder(app)?
-    blood([], ["build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$work/BloodApp.h", "-o", "$work/libapp.a"])?
+    let _ = blood([], ["build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$work/BloodApp.h", "-o", "$work/libapp.a"])?
     let args: Vec<str> = [
         "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios$OLDEST_IOS-simulator", "-O2", "-fobjc-arc", "-fmodules",
-        "-I$work", "-I${kit.ui}/ios", "platforms/ios/main.m", "${kit.ui}/ios/BloodViewController.m", "${kit.ui}/mac/metal_mac.m",
+        "-I$work", "-I${kit.ui}/ios", "$FRAMEWORK/ios/main.m", "${kit.ui}/ios/BloodViewController.m", "${kit.ui}/mac/metal_mac.m",
         "$work/libapp.a", "-lz", "-lc++", "-o", "$app/App",
     ]
     for name in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface"] {
@@ -129,7 +135,7 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     let (work, apk) = ("build/.work/android", "build/android/${p.name}.apk")
 
     // Blood's C files have to sit inside the package that compiles them.
-    let native = "platforms/android/native"
+    let native = "$FRAMEWORK/android/native"
     empty_folder(native)?
     copy_all("${kit.android}/host", "$native/android/host")?
     copy("${kit.android}/AndroidApp.h", "$native/android/AndroidApp.h")?
@@ -140,10 +146,10 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     empty_folder(work)?
     new_folder("$work/apk/lib/arm64-v8a")?
     new_folder("$work/classes")?
-    blood(["ANDROID_NDK_HOME=$ndk"], ["build", "android", "--emit", "cdylib", "--target", "android-arm64", "-o", "$work/apk/lib/arm64-v8a/libapp.so"])?
+    let _ = blood(["ANDROID_NDK_HOME=$ndk"], ["build", "android", "--emit", "cdylib", "--target", "android-arm64", "-o", "$work/apk/lib/arm64-v8a/libapp.so"])?
 
     let compile: Vec<str> = ["-nowarn", "--release", "11", "-cp", jar.clone(), "-d", "$work/classes"]
-    for path in files("platforms/android/java", ".java")? { compile.push(path.clone()) }
+    for path in files("$FRAMEWORK/android/java", ".java")? { compile.push(path.clone()) }
     for path in files("${kit.android}/java", ".java")? { compile.push(path.clone()) }
     call("$java/bin/javac", compile)?
     let shrink: Vec<str> = ["JAVA_HOME=$java", "$tools/d8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]

@@ -1,4 +1,4 @@
-namespace shared
+namespace vein
 
 test "scrolls between two frames become one" {
     let w = Wheel {}

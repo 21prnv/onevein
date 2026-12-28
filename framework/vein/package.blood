@@ -1,6 +1,6 @@
-/// Code that more than one platform folder uses.
+/// What OneVein gives every app and every platform.
 Package {
-    name: "shared"
+    name: "vein"
     caps: []
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },

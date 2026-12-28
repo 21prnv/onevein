@@ -35,7 +35,7 @@ onevein create my_app
 cd my_app
 onevein run            # or: run web, run ios, run android
 onevein build          # all four, or name one
-blood test
+onevein test
 ```
 
 `run` builds the app and opens it. It uses a phone that is already on, or starts a simulator or
@@ -48,6 +48,7 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 | `app/` | Your code. Every platform runs it. |
 | `onevein.json` | The app's name, ID and version, in one place. |
 | `platforms/` | One small folder per platform, for permissions and other platform settings. |
+| `.onevein/` | The framework itself. `onevein` puts it here and keeps it up to date, so Git ignores it. |
 | `build/` | The finished apps. |
 
 `app/app.blood` must have `State` (with a `top` field), `Msg`, `State.new`, `theme`, `draw` and `on`.
@@ -58,10 +59,12 @@ The starter app shows all of them.
 | Path | What it is |
 | --- | --- |
 | `cli/` | The `onevein` command, written in Blood. |
+| `framework/vein/` | What the framework gives your app. |
+| `framework/mac`, `web`, `ios`, `android` | The code that runs an app on each platform. |
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
 
-`bin/onevein` finds `template/` next to it, so keep the two together.
+`bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
 
 ## Results, 28 December 2026
 
@@ -88,7 +91,7 @@ nothing was compared with Flutter.
   give big text a full-width box, as the starter app does.
 - **Android:** the status bar icons stay white on the light theme.
 - **Mac:** `ui` drops a scroll if the list moved more than about a screen since the last frame. Android had
-  the same problem, and `platforms/shared/wheel.blood` fixes it there.
+  the same problem, and `framework/vein/wheel.blood` fixes it there.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - Not started: more than one page, text entry, saved data, camera and other phone features, live reload.
