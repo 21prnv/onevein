@@ -59,3 +59,44 @@ test "a phone that is on is picked first" {
     phones[2].on = false
     assert pick(phones, .None)?.name == "iPhone 17"
 }
+
+/// A square of one colour.
+fn plain(side: u32, r: u8, g: u8, b: u8) -> image.Image {
+    let out = image.Image { w: side, h: side, pixels: Vec.new() }
+    for _ in 0..side * side { for v in [r, g, b, 255u8] { out.pixels.push(v) } }
+    out
+}
+
+fn dot(p: image.Image, x: u64, y: u64) -> [u8; 4] {
+    let i = (y * p.w.to_u64() + x) * 4
+    [p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3]]
+}
+
+test "the Mac icon has round corners and a margin" {
+    let icon = round(plain(64, 200, 10, 20), 100, 10.0)?
+    assert icon.w == 100 && icon.h == 100
+    assert dot(icon, 50, 50) == [200u8, 10, 20, 255] && dot(icon, 50, 11)[3] == 255
+    // The margin, and the corner that is cut off.
+    assert dot(icon, 50, 8)[3] == 0 && dot(icon, 11, 11)[3] == 0
+}
+
+test "the edge of the Android icon goes on outside the middle" {
+    let icon = plain(288, 0, 0, 255)
+    // The first row is red.
+    for x in 0..288u64 { icon.pixels[x * 4] = 255; icon.pixels[x * 4 + 2] = 0 }
+    let all = spread(icon)?
+    assert all.w == 432 && dot(all, 216, 0) == [255u8, 0, 0, 255] && dot(all, 216, 72) == [255u8, 0, 0, 255]
+    assert dot(all, 216, 74) == [0u8, 0, 255, 255] && dot(all, 0, 431) == [0u8, 0, 255, 255]
+}
+
+test "the Mac's icon file says how long its parts are" {
+    let file = icns(plain(32, 1, 2, 3))?
+    assert file[0..4] == std.bytes.of_str("icns")
+    let length = (file[4].to_u64() << 24) + (file[5].to_u64() << 16) + (file[6].to_u64() << 8) + file[7].to_u64()
+    assert length == file.len() && file[8..12] == std.bytes.of_str("icp4")
+}
+
+test "a browser gets the app's name as it is" {
+    let p = Project { name: "Tom & \"Jo\"", id: "com.tom.jo", version: "1.2", build: 7 }
+    assert p.web_app().contains("{\"name\":\"Tom & \\\"Jo\\\"\",")
+}

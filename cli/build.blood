@@ -99,9 +99,11 @@ fn copy_assets(to: str) -> bool needs { std.sys.Fs } fails { Stop } {
 fn Project.build_mac(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let app = "${kit.out()}/mac/${p.name}.app"
     new_folder("$app/Contents/MacOS")?
+    new_folder("$app/Contents/Resources")?
     let _ = blood([], kit.job(["mac.main", "-o", "$app/Contents/MacOS/App"]))?
     p.fill_file("platforms/mac/Info.plist", "$app/Contents/Info.plist")?
     let _ = copy_assets("$app/Contents/Resources")?
+    copy("${icons("mac")?}/AppIcon.icns", "$app/Contents/Resources/AppIcon.icns")?
     call("codesign", ["-s", "-", "--force", app.clone()])?
     app
 }
@@ -128,6 +130,9 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
         write("$out/index.html", "$page<script type=\"module\">import { live } from './window.js'; live()</script>\n")?
     }
     let _ = copy_assets(out)?
+    let made = icons("web")?
+    for name in ["64", "192", "512", "apple", "full"] { copy("$made/icon-$name.png", "$out/icon-$name.png")? }
+    write("$out/app.webmanifest", p.web_app())?
     out
 }
 
@@ -152,6 +157,7 @@ fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     call("xcrun", args)?
     p.fill_file("platforms/ios/Info.plist", "$app/Info.plist")?
     let _ = copy_assets(app)?
+    copy_all("${icons("ios")?}/app", app)?
     call("codesign", ["-s", "-", "--force", app.clone()])?
     app
 }
@@ -209,6 +215,14 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     p.fill_file("platforms/android/AndroidManifest.xml", "$work/AndroidManifest.xml")?
     let link: Vec<str> = ["link", "-o", "$work/base.apk", "--manifest", "$work/AndroidManifest.xml", "-I", jar]
     if kit.live { link.push("--debug-mode") }
+    for folder in ["$FRAMEWORK/android/res", "${icons("android")?}/res", "platforms/android/res"] {
+        if !is_there(folder) { continue }
+        let packed = "$work/${folder.replace("/", "_")}.zip"
+        call("$tools/aapt2", ["compile", "--dir", folder.clone(), "-o", packed.clone()])?
+        // What an app has itself comes in the place of what OneVein has.
+        if folder.starts_with("platforms") { link.push("-R") }
+        link.push(packed)
+    }
     call("$tools/aapt2", link)?
     let pack: Vec<str> = ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"]
     if copy_assets("$work/apk")? { for part in ["-C", "$work/apk", "assets"] { pack.push(part.clone()) } }

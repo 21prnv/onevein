@@ -51,7 +51,7 @@ typed text. If the code has a mistake, you read about it in the terminal and the
   needs too. A new field needs a value to start with, such as `count: u64 = 0`. Without one, the app
   starts again from the beginning.
 - The keyboard closes. On Android the screen is empty for about a second, because the app starts again.
-- A change in `platforms/` or `onevein.json` needs a new `onevein run`.
+- A change in `platforms/`, `onevein.json` or `icon.png` needs a new `onevein run`.
 - These builds are about six times slower than finished ones, which is still 0.24 ms for a frame in
   `bench`. `onevein run --release` runs a finished one, without live changes.
 
@@ -61,12 +61,23 @@ typed text. If the code has a mistake, you read about it in the terminal and the
 | --- | --- |
 | `app/` | Your code. Every platform runs it. |
 | `onevein.json` | The app's name, ID and version, in one place. |
+| `icon.png` | The app's icon. |
 | `platforms/` | One small folder per platform, for permissions and other platform settings. |
 | `.onevein/` | The framework itself. `onevein` puts it here and keeps it up to date, so Git ignores it. |
 | `build/` | The finished apps. |
 
 `app/app.blood` must have `State` (with an `env` field and `@derive(std.Json)`), `Msg` (with a `Vein` case), `State.new`,
 `draw` and `on`. The starter app shows all of them.
+
+## The icon
+
+`icon.png` is one square picture, best 1024 by 1024 and filled up to its edges. `onevein` makes the rest
+from it: every size, round corners and a margin on the Mac, a version for Android that phones can cut into
+their own shape, and icons for a browser, which can also install the page as an app.
+
+Android shows the icon while the app starts, on white or on almost black, as the phone is set. To change
+those colours, make `platforms/android/res/values/onevein.xml` and `values-night/onevein.xml` with your
+own `onevein_paper`.
 
 ## Pages and tabs
 
@@ -229,7 +240,6 @@ nothing was compared with Flutter.
 
 - **Stores:** builds are for testing. iPhone builds run only in the simulator, and Android builds are
   signed with Android Studio's test key.
-- **App icons:** every app has the platform's blank icon.
 - **Lists:** every row has the same height.
 - **Web:** text width is estimated, not measured, so give big text a full-width box, as the starter app
   does. Finger scrolling was tried with simulated touches, not on a real phone.
