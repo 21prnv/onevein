@@ -41,6 +41,20 @@ onevein test
 `run` builds the app and opens it. It uses a phone that is already on, or starts a simulator or
 emulator. `--device NAME` picks one. `onevein help` lists every option.
 
+## Live changes
+
+Leave `onevein run` running and save a change in `app/` or `assets/`. About one to four seconds later the
+running app has it, and is still where you were: the same page, the same place in the list, the same half
+typed text. If the code has a mistake, you read about it in the terminal and the app goes on as it was.
+
+- What stays is `State`. That is why it has `@derive(std.Json)` above it, which every type inside it
+  needs too. A new field needs a value to start with, such as `count: u64 = 0`. Without one, the app
+  starts again from the beginning.
+- The keyboard closes. On Android the screen is empty for about a second, because the app starts again.
+- A change in `platforms/` or `onevein.json` needs a new `onevein run`.
+- These builds are about six times slower than finished ones, which is still 0.24 ms for a frame in
+  `bench`. `onevein run --release` runs a finished one, without live changes.
+
 ## What is in an app
 
 | Path | What it is |
@@ -51,7 +65,7 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 | `.onevein/` | The framework itself. `onevein` puts it here and keeps it up to date, so Git ignores it. |
 | `build/` | The finished apps. |
 
-`app/app.blood` must have `State` (with an `env` field), `Msg` (with a `Vein` case), `State.new`,
+`app/app.blood` must have `State` (with an `env` field and `@derive(std.Json)`), `Msg` (with a `Vein` case), `State.new`,
 `draw` and `on`. The starter app shows all of them.
 
 ## Pages and tabs
@@ -224,7 +238,7 @@ nothing was compared with Flutter.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
-- Not started: camera and other phone features, live reload.
+- Not started: camera and other phone features.
 
 ## License
 

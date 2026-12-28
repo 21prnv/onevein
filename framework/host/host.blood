@@ -37,7 +37,21 @@ pub struct Host {
 pub fn start(platform: vein.Platform, first: [u8]) -> Host {
     let env = vein.Env { platform }
     env.hear(first)
-    Host { model: app.State.new(move env) }
+    let before = std.mem.replace(mut env.before, "")
+    let model = app.State.new(move env)
+    if before.is_empty() { return Host { model: move model } }
+    let old = std.json.decode<app.State>(before) catch {
+        bad => {
+            // Such as a new field without a value to start with.
+            let m = vein.Message.new("note")
+            m.add("The app started again, because its State changed: ${bad.field ?? "it"} should be ${bad.expected}.")
+            model.env.calls.push(move m)
+            return Host { model: move model }
+        }
+    }
+    model.env.resume(std.mem.replace(mut old.env, vein.Env {}))
+    old.env = std.mem.replace(mut model.env, vein.Env {})
+    Host { model: move old }
 }
 
 /// Messages for the device, since the last time. They are packed one after the other.
@@ -53,6 +67,12 @@ pub fn Host.calls(mut h: Host) -> Vec<u8> {
         m.add("${vein.hex(t.text)}")
         m.add("$accent")
         m.add("${vein.hex(t.muted)}")
+        h.model.env.calls.push(move m)
+    }
+    if h.model.env.leaving {
+        h.model.env.leaving = false
+        let m = vein.Message.new("state")
+        m.add(std.json.encode(h.model))
         h.model.env.calls.push(move m)
     }
     let out: Vec<u8> = []

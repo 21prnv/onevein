@@ -5,6 +5,36 @@
 #import "BloodApp.h"
 #import "mac/ui_abi.h"
 #import <QuartzCore/CAMetalLayer.h>
+#ifdef ONEVEIN_LIVE
+#include <dlfcn.h>
+// With `onevein run`, the app's own code is in a library, so that a new version can take its place.
+extern NSString *onevein_newest(void);
+static struct {
+    __typeof__(&blood_ios_open) open;
+    __typeof__(&blood_ios_close) close;
+    __typeof__(&blood_ios_event) event;
+    __typeof__(&blood_ios_snapshot) snapshot;
+    __typeof__(&blood_last_trap_code) trap_code;
+    __typeof__(&blood_last_trap_msg) trap_msg;
+} code;
+static BOOL loadCode(void) {
+    void *library = dlopen(onevein_newest().fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+    if (!library) { NSLog(@"OneVein: %s", dlerror()); return NO; }
+    code.open = dlsym(library, "blood_ios_open");
+    code.close = dlsym(library, "blood_ios_close");
+    code.event = dlsym(library, "blood_ios_event");
+    code.snapshot = dlsym(library, "blood_ios_snapshot");
+    code.trap_code = dlsym(library, "blood_last_trap_code");
+    code.trap_msg = dlsym(library, "blood_last_trap_msg");
+    return code.open && code.close && code.event && code.snapshot && code.trap_code && code.trap_msg;
+}
+#define blood_ios_open code.open
+#define blood_ios_close code.close
+#define blood_ios_event code.event
+#define blood_ios_snapshot code.snapshot
+#define blood_last_trap_code code.trap_code
+#define blood_last_trap_msg code.trap_msg
+#endif
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
@@ -41,6 +71,7 @@ enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 @property(nonatomic) CGFloat covered;
 @property(nonatomic) BOOL sliding;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
+- (void)shut;
 @end
 
 @interface BloodElement : UIAccessibilityElement
@@ -264,9 +295,16 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self resume:nil];
 }
 
-- (void)dealloc {
+- (void)dealloc { [self shut]; }
+
+// Ends the app. What it drew last stays on screen for as long as the view does.
+- (void)shut {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self suspend:nil];
     if (_handle) blood_ios_close(_handle);
     if (_renderer) ui_metal_destroy(_renderer);
+    _handle = 0;
+    _renderer = NULL;
 }
 
 - (void)suspend:(NSNotification *)notification {
@@ -580,11 +618,34 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    BloodSurface *surface = [[BloodSurface alloc] initWithFrame:CGRectZero];
-    surface.snapshotURL = _url;
     [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class]
                       withHandler:^(__kindof id<UITraitEnvironment> now, UITraitCollection *was) { (void)now; (void)was; onevein_look_changed(); }];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(look:) name:@"OneVeinLook" object:nil];
+    // Without a keyboard, the app reaches the bottom of the screen.
+    self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
+#ifdef ONEVEIN_LIVE
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(renew:) name:@"OneVeinNew" object:nil];
+    if (!loadCode()) return;
+#endif
+    [self start];
+}
+#ifdef ONEVEIN_LIVE
+// Starts the new version over the old one, which goes when the new one has drawn.
+- (void)renew:(NSNotification *)notification {
+    (void)notification;
+    BloodSurface *old = _surface;
+    [old shut];
+    if (!loadCode()) return;
+    [self start];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [old.ruler removeFromSuperview];
+        [old removeFromSuperview];
+    });
+}
+#endif
+- (void)start {
+    BloodSurface *surface = [[BloodSurface alloc] initWithFrame:CGRectZero];
+    surface.snapshotURL = _url;
     _surface = surface;
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
@@ -594,8 +655,6 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     surface.ruler = ruler;
     [self.view addSubview:ruler];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    // Without a keyboard, the app reaches the bottom of the screen.
-    self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
     [NSLayoutConstraint activateConstraints:@[
         [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],

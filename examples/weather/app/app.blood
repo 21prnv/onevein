@@ -26,6 +26,7 @@ struct Days { time: Vec<str>, temperature_2m_max: Vec<f64>, temperature_2m_min: 
 @derive(std.Json)
 struct Forecast { current: Now, daily: Days }
 
+@derive(std.Json)
 pub struct State {
     env: vein.Env
     words: str = ""

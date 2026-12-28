@@ -3,6 +3,7 @@ namespace onevein
 test "the words after onevein are read" {
     assert Args.read(["run", "web", "--port", "5000", "--no-open"])? == Args { verb: "run", target: .Some("web"), port: 5000, open: false }
     assert Args.read(["create", "shop", "--id", "com.acme.shop"])? == Args { verb: "create", target: .Some("shop"), id: .Some("com.acme.shop") }
+    assert Args.read(["run", "ios", "--release"])?.release && !Args.read(["run", "ios"])?.release
     assert Args.read([])?.verb == "help"
 }
 

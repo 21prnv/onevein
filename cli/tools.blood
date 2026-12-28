@@ -80,8 +80,8 @@ fn call(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { S
     out.stdout
 }
 
-fn attempt(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Process.run_status(std.sys.Command { args: args.clone(), ..std.sys.command(program) })?
+fn attempt(program: str, args: Vec<str>, folder: str = "") -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(std.sys.Command { args: args.clone(), cwd: folder.clone(), ..std.sys.command(program) })?
 }
 
 /// Whether `program` starts and ends well.
@@ -91,7 +91,7 @@ fn works(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
 }
 
 /// Runs Blood's own command, with `settings` such as `BLOOD_CC=clang` added to the environment.
-fn blood(settings: Vec<str>, args: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+fn blood(settings: Vec<str>, args: Vec<str>, folder: str = "") -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let mine = "${user_home()}/.blood/bin/blood"
     let program = if works("blood", ["-V"]) { "blood" } else if is_there(mine) { mine } else {
         fail Stop { message: "Blood is not installed. Get version 0.0.25 from github.com/anomalyco/blood/releases" }
@@ -99,7 +99,7 @@ fn blood(settings: Vec<str>, args: Vec<str>) -> str needs { std.sys.Env, std.sys
     let all = settings.clone()
     all.push(program)
     for a in args { all.push(a.clone()) }
-    let out = attempt("env", all) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
+    let out = attempt("env", all, folder) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${out.stdout}${out.stderr}\nBlood could not finish. The reason is above." } }
     out.stdout
 }

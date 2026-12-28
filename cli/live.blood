@@ -1,0 +1,67 @@
+/// Live changes: while `onevein run` runs, it looks at the app's files, and gives the running app every new
+/// version. The old version leaves its state for the new one, so the user stays where they were.
+namespace onevein
+
+/// Where a running app on this computer and `onevein run` leave things for each other.
+const LIVE: str = "build/.live"
+
+/// The app's files, as they were when they were last built.
+struct Watch { marks: str }
+
+fn Watch.start() -> Watch needs { std.sys.Fs } { Watch { marks: "${marks("app")}${marks("assets")}" } }
+
+/// Whether a file is different now.
+fn Watch.changed(mut w: Watch) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let now = Watch.start().marks
+    if now == w.marks { return false }
+    // An editor can write a file in steps, or several files one after the other.
+    loop {
+        nap(60)
+        let after = Watch.start().marks
+        if after == now { break }
+        now = after
+    }
+    w.marks = now
+    true
+}
+
+/// The name, time and size of every file in `folder`.
+fn marks(folder: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    for entry in std.sys.Fs.list(folder) catch { _ => return "" } {
+        let path = "$folder/${entry.name}"
+        if entry.name.starts_with(".") || entry.name.ends_with("~") { continue }
+        if entry.kind == .Dir { out.push(marks(path)); continue }
+        let about = std.sys.Fs.lstat(path) catch { _ => continue }
+        out.push("$path ${about.modified.ns} ${about.len}\n")
+    }
+    out
+}
+
+fn nap(ms: u64) needs { std.sys.Clock } { std.time.sleep(std.time.millis(ms.to_i64())) }
+
+/// Says that the app has the new version, which was started at `start`.
+fn updated(start: u64) needs { std.sys.Stdio } {
+    let tenths = (std.perf.now_ns() - start) / 100_000_000
+    say("Updated in ${tenths / 10}.${tenths % 10} s")
+}
+
+/// If the code has a mistake, the user reads about it here, and the app goes on as it was.
+fn not_updated(message: str) needs { std.sys.Stdio } { say("$message\nThe app goes on as it was. Fix this and save again.") }
+
+/// Asks an app on this computer to leave its state in `folder` for the version called `name`.
+fn ask_to_leave(folder: str, name: str) needs { std.sys.Fs } fails { Stop } {
+    write("$folder/leave.new", name)?
+    std.sys.Fs.rename("$folder/leave.new", "$folder/leave") catch { e => fail about(e) }
+}
+
+/// Waits until the app has written `path`. Returns false if it takes too long.
+fn appears(path: str, ms: u64) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    for _ in 0..ms / 20 {
+        if is_there(path) { return true }
+        nap(20)
+    }
+    false
+}
+
+const HINT: str = "Save a change in app/ or assets/ and it shows up there. Press Ctrl+C to stop."

@@ -22,6 +22,7 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,7 @@ final class Device {
             String value = (String) kept.getValue();
             add(out, pack("kept", kept.getKey(), value.substring(1, value.length() - 1)));
         }
+        add(out, Live.state());
         return out.toByteArray();
     }
 
@@ -96,6 +98,8 @@ final class Device {
             case "ask": ask(parts); break;
             case "stop": stop(text(parts, 1)); break;
             case "picture": picture(parts); break;
+            case "state": Live.leave(activity, parts.get(1)); break;
+            case "note": Log.i("OneVein", text(parts, 1)); break;
             case "unwanted": wanted.remove(text(parts, 1)); break;
             default: break;
         }
@@ -176,7 +180,7 @@ final class Device {
             if (!wanted.contains(n)) return;
             byte[] answer;
             try {
-                Bitmap cut = cut(from.matches("https?://.*") ? download(from) : all(activity.getAssets().open(from)), w, h, inside);
+                Bitmap cut = cut(from.matches("https?://.*") ? download(from) : own(from), w, h, inside);
                 answer = pack("picture", n, String.valueOf(cut.getWidth()), String.valueOf(cut.getHeight()), pixels(cut));
                 cut.recycle();
             } catch (IOException | RuntimeException e) {
@@ -185,6 +189,12 @@ final class Device {
             }
             if (wanted.remove(n)) send(answer);
         });
+    }
+
+    /** A file from the app's assets folder. */
+    private static byte[] own(String name) throws IOException {
+        File changed = Live.asset(name);
+        return changed != null ? Files.readAllBytes(changed.toPath()) : all(activity.getAssets().open(name));
     }
 
     /** Pictures stay on the phone for as long as the server says, up to 200 MB. */
@@ -260,7 +270,7 @@ final class Device {
     }
 
     /** Sends a message to the app. Any thread may call it. */
-    private static void tell(Object... parts) {
+    static void tell(Object... parts) {
         send(pack(parts));
     }
 
@@ -273,7 +283,7 @@ final class Device {
     }
 
     /** Packs strings and bytes into one message. */
-    private static byte[] pack(Object... parts) {
+    static byte[] pack(Object... parts) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         put(out, parts.length);
         for (Object part : parts) {

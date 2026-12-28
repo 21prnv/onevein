@@ -1,0 +1,82 @@
+/// Going on where another run of the app was. While `onevein run` watches the code, every change starts a
+/// new version of the app. The old one hands over its `State` as JSON, with what `Env` adds here: which
+/// pages are open, how far the lists are scrolled, and the answers of servers.
+namespace vein
+
+/// The part of an `Env` that goes along.
+@derive(std.Json)
+struct Place {
+    tab: u64 = 0
+    /// The open pages of every tab.
+    tabs: Vec<Vec<str>> = []
+    /// The lists, and how far they are scrolled.
+    lists: Vec<Rolled> = []
+    answers: Vec<Answer> = []
+}
+
+@derive(std.Json)
+struct Rolled { id: u64, offset: f32 }
+
+@derive(std.Json)
+struct Answer { key: str, status: u32, why: str = "", body: str = "" }
+
+fn Env.place(e: Env) -> Place {
+    let answers: Vec<Answer> = []
+    for r in e.requests {
+        if r.load is .Waiting { continue }
+        // Anything but text would not come back the same.
+        let body = std.text.from_utf8_slice(r.body.view_of()) catch { _ => continue }
+        answers.push(Answer { key: r.key.clone(), status: r.status, why: r.why.clone(), body: body.clone() })
+    }
+    Place {
+        tab: e.tab
+        tabs: [s.pages.clone() for s in e.stacks]
+        lists: [Rolled { id: s.id, offset: s.rest() } for s in e.scrolls]
+        answers: move answers
+    }
+}
+
+/// Where a list stays when nobody pulls it past an end. One that was never on the screen has no end yet.
+fn Scroll.rest(s: Scroll) -> f32 { if s.most > 0.0 { s.offset.clamp(0.0, s.most) } else { std.num.max(s.offset, 0.0) } }
+
+fn Env.at(move p: Place) -> Env {
+    let e = Env { tab: p.tab }
+    for pages in p.tabs { if !pages.is_empty() { e.stacks.push(Stack { pages: pages.clone() }) } }
+    for l in p.lists { e.scrolls.push(Scroll { id: l.id, offset: l.offset }) }
+    for a in p.answers {
+        let load: Load = if a.why.is_empty() && a.status >= 200 && a.status < 300 { .Done } else { .Failed }
+        e.requests.push(Request { key: a.key.clone(), n: 0, load, status: a.status, why: a.why.clone(), body: std.bytes.of_str(a.body) })
+    }
+    if e.tab >= e.stacks.len() { e.tab = 0 }
+    e
+}
+
+/// So an app only has to write `@derive(std.Json)` over its `State`.
+impl std.Json for Env {
+    fn to_json(x: Env, mut out: [u8], mut at: u64) { std.Json.to_json(x.place(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Env fails { std.json.Bad } { Env.at(std.Json.from_json(bytes, mut at)?) }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Env fails { std.json.Bad } {
+        Env.at(std.Json.from_json_at(bytes, mut at, depth)?)
+    }
+    fn absent() -> Env fails { std.json.Bad } { Env {} }
+}
+
+/// Takes over the place of `old`. What the new version of the app says about itself, such as its tabs and
+/// its colour, wins.
+pub fn Env.resume(mut e: Env, move old: Env) {
+    if e.stacks.is_empty() { e.stacks = std.mem.replace(mut old.stacks, []); e.tab = old.tab } else {
+        let front = if old.tab < old.stacks.len() { old.stacks[old.tab].pages[0].clone() } else { "" }
+        for i in 0..e.stacks.len() {
+            if e.stacks[i].pages[0] == front { e.tab = i }
+            for s in old.stacks { if s.pages[0] == e.stacks[i].pages[0] { e.stacks[i].pages = s.pages.clone() } }
+        }
+    }
+    if e.scrolls.is_empty() { e.scrolls = std.mem.replace(mut old.scrolls, []) }
+    while !old.requests.is_empty() {
+        let r = old.requests.remove(0) catch { _ => break }
+        let i = e.requests.len()
+        for k in 0..e.requests.len() { if e.requests[k].key == r.key { i = k } }
+        // The app asked again when it started. Until that answer is there, it has the last one.
+        if i < e.requests.len() { e.requests[i].body = r.body.clone() } else { e.requests.push(move r) }
+    }
+}

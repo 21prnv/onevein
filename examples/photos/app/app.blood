@@ -12,6 +12,7 @@ pub enum Msg {
 @derive(std.Json)
 pub struct Photo { id: str, author: str, width: u32, height: u32 }
 
+@derive(std.Json)
 pub struct State {
     env: vein.Env
     photos: Vec<Photo> = []

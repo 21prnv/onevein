@@ -76,11 +76,11 @@ fn Project.sync(p: Project, folder: str) -> bool needs { std.sys.Fs, std.sys.Pro
     changed
 }
 
-/// Updates the framework in the current folder, and `package.lock` if the framework changed or a new app
+/// Updates the framework in the app at `folder`, and `package.lock` if the framework changed or a new app
 /// does not have one yet.
-fn Project.refresh(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    if !p.sync(".")? && is_there("package.lock") { return }
-    try { let _ = blood([], ["pkg", "lock", "--offline"])? } catch { _ => { let _ = blood([], ["pkg", "lock"])? } }
+fn Project.refresh(p: Project, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !p.sync(folder)? && is_there("$folder/package.lock") { return }
+    try { let _ = blood([], ["pkg", "lock", "--offline"], folder)? } catch { _ => { let _ = blood([], ["pkg", "lock"], folder)? } }
 }
 
 /// The app's name for a folder called `folder`: `my_app` gives `My App`.
@@ -105,7 +105,7 @@ pub fn first_id(name: str) -> str {
 }
 
 /// Makes a new app in the folder the user named.
-fn create(args: Args) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn create(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let .Some(folder) = args.target.clone() else { fail Stop { message: "Name the new app's folder, such as: onevein create my_app" } }
     if std.sys.Fs.exists(folder) catch { e => fail about(e) } { fail Stop { message: "$folder is already there. Pick another name." } }
     let last = std.path.file_name(folder) catch { _ => folder.clone() }
@@ -115,6 +115,6 @@ fn create(args: Args) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails
     copy_all("${home()?}/template", folder)?
     let json = std.json.format_pretty(std.json.encode(p)) catch { _ => std.json.encode(p) }
     write("$folder/$SETTINGS", "$json\n")?
-    let _ = p.sync(folder)?
+    p.refresh(folder)?
     say("Made ${p.name} in $folder. Your code is in $folder/app/app.blood.\n\nStart it with:\n  cd $folder\n  onevein run")
 }

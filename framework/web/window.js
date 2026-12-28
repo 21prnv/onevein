@@ -101,9 +101,34 @@ function keep(key, value) {
   } catch (e) { console.warn('OneVein could not save', key, e) }
 }
 
+// Where the state of the app waits while the page loads a new version of it.
+const BEFORE = 'onevein.before'
+
+/// Asks `onevein run` twice a second whether there is a new version. Only its own pages call this.
+export async function live() {
+  const version = async () => (await fetch('live', { cache: 'no-store' })).text()
+  const mine = await version()
+  const ask = async () => {
+    let wait = 500
+    try {
+      if (await version() !== mine) {
+        if (running) tell(running, pack('leave'))
+        else location.reload()
+        return
+      }
+    } catch { wait = 3000 }
+    setTimeout(ask, wait)
+  }
+  setTimeout(ask, 500)
+}
+let running = null
+
 /// What the app should know before it draws.
 function first() {
   const all = [look(), ...kept()]
+  const before = sessionStorage.getItem(BEFORE)
+  sessionStorage.removeItem(BEFORE)
+  if (before) all.push(pack('state', before))
   const out = new Uint8Array(all.reduce((n, m) => n + m.length, 0))
   let at = 0
   for (const m of all) { out.set(m, at); at += m.length }
@@ -232,6 +257,11 @@ function handle(app, parts) {
   }
   if (text(0) === 'picture') picture(app, Number(text(1)), text(2), Number(text(3)), Number(text(4)), text(5) === 'inside')
   if (text(0) === 'unwanted') drop(Number(text(1)))
+  if (text(0) === 'note') console.info('OneVein:', text(1))
+  if (text(0) === 'state') {
+    sessionStorage.setItem(BEFORE, text(1))
+    location.reload()
+  }
   if (text(0) === 'stop') asked.get(text(1))?.abort()
   if (text(0) === 'keep') keep(text(1), text(2))
   if (text(0) === 'forget') keep(text(1), null)
@@ -368,6 +398,7 @@ export async function openWindow(...args) {
   const { ui } = app
   const step = ui.step
   const follow = followPages(app)
+  running = app
   night.addEventListener('change', () => tell(app, look()))
   ui.step = (now, kind = 0, mods = 0, a = 0, b = 0) => {
     const out = finger && DOWN_MOVE_UP.includes(kind)
