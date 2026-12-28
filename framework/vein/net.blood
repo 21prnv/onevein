@@ -34,7 +34,7 @@ pub struct Request {
     n: u32
     load: Load = .Waiting
     status: u32 = 0
-    /// Why no answer came: "offline", "slow" or nothing. A photo and a place have their own reasons.
+    /// Why no answer came: "offline", "slow" or nothing. Photos, places and reminders have their own reasons.
     why: str = ""
     body: Vec<u8> = []
 }
@@ -132,6 +132,7 @@ pub fn Env.trouble(e: Env, key: str) -> str {
             "no photo" => "That photo could not be read."
             "not allowed" => "The app may not know where you are. You can allow it in the settings of your device."
             "off" => "Location is turned off on this device."
+            "no notes" => "The app may not send notifications. You can allow it in the settings of your device."
             "no place" => "Your location could not be found."
             _ => "The server could not be reached."
         }

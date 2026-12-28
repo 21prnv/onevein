@@ -7,6 +7,7 @@
 #import <ImageIO/ImageIO.h>
 #import "photo.h"
 #import "place.h"
+#import "remind.h"
 #include <TargetConditionals.h>
 #include <fcntl.h>
 #include <objc/runtime.h>
@@ -360,6 +361,12 @@ static uint64_t copy(NSData *from, uint8_t *out, size_t room) {
     return from.length;
 }
 
+/// Listens for tapped reminders. On iOS this has to happen before the app has finished starting, because one
+/// that starts the app is only handed over to who listens by then.
+void onevein_ready(void) {
+    onevein_listen(^(NSString *page) { tell(@[@"visit", page]); });
+}
+
 /// Writes what the app should know before it draws. Returns the length, and writes nothing if `room` is
 /// too small.
 uint64_t onevein_first(uint8_t *out, size_t room) {
@@ -370,6 +377,7 @@ uint64_t onevein_first(uint8_t *out, size_t room) {
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; onevein_look_changed(); }];
     });
 #endif
+    onevein_ready();
     NSMutableData *all = [pack(look()) mutableCopy];
     [all appendData:kept()];
     watch();
@@ -499,6 +507,13 @@ static void handle(NSArray<NSData *> *parts) {
         clip(text(parts, 1));
     } else if ([name isEqualToString:@"buzz"]) {
         buzz(text(parts, 1));
+    } else if ([name isEqualToString:@"remind"]) {
+        NSString *n = text(parts, 1);
+        onevein_remind(text(parts, 2), text(parts, 3), text(parts, 4), text(parts, 5), [text(parts, 6) isEqualToString:@"daily"], text(parts, 7).doubleValue, ^(BOOL yes) {
+            tell(@[@"answer", n, yes ? @"200" : @"0", yes ? @"" : @"no notes", @""]);
+        });
+    } else if ([name isEqualToString:@"unremind"]) {
+        onevein_unremind(text(parts, 1));
     } else if ([name isEqualToString:@"locate"]) {
         NSString *n = text(parts, 1);
         onevein_locate([text(parts, 2) isEqualToString:@"spot"], ^(NSString *place, NSString *why) {

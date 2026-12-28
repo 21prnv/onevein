@@ -1,0 +1,33 @@
+namespace vein
+
+test "a reminder goes to the device" {
+    let e = Env {}
+    e.remind("water", Reminder { title: "Water the plants", when: .After(1.5), page: "plant/2" })
+    let want = ["remind", "1", "water", "Water the plants", "", "plant/2", "after", "1500"]
+    for i in 0..want.len() { assert e.calls[0].text(i) == want[i] }
+    e.remind("sleep", Reminder { title: "Sleep", text: "It is late", when: .Daily { hour: 22, minute: 30 } })
+    assert e.calls[1].text(4) == "It is late" && e.calls[1].text(6) == "daily" && e.calls[1].text(7) == "1350"
+    assert e.load("water") is .Waiting
+    e.hear(reply(1, 200, "", "").view_of())
+    e.hear(reply(2, 0, "no notes", "").view_of())
+    assert e.load("water") is .Done && e.trouble("sleep").contains("notifications")
+    e.drop_reminder("water")
+    assert e.load("water") is .Idle && e.calls[2].text(0) == "unremind" && e.calls[2].text(1) == "water"
+}
+
+test "a tapped reminder opens its page" {
+    let m = Message.new("visit")
+    m.add("task/3")
+    // One that starts the app comes before the app has its tabs.
+    let e = Env {}
+    e.hear(m.pack().view_of())
+    e.tabs(["tasks", "settings"])
+    e.follow()
+    assert e.path() == "task/3" && e.depth() == 1
+    // One that comes later.
+    let _ = e.back()
+    e.choose(1)
+    e.hear(m.pack().view_of())
+    let _ = e.tick(1_000_000)
+    assert e.path() == "task/3" && e.link == ""
+}

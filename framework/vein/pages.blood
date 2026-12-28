@@ -111,6 +111,13 @@ pub fn Env.visit(mut e: Env, path: str) {
     if e.now_ns == 0 { e.settle() }
 }
 
+/// Opens the page a tapped reminder wants to open.
+pub fn Env.follow(mut e: Env) {
+    if e.link.is_empty() { return }
+    let path = std.mem.replace(mut e.link, "")
+    e.visit(path)
+}
+
 /// The tab on screen, which starts with one page.
 fn Env.here(mut e: Env) -> u64 {
     while e.stacks.len() <= e.tab { e.stacks.push(Stack { pages: [HOME.clone()] }) }

@@ -49,9 +49,15 @@ final class Device {
 
     private Device() {}
 
+    /** The page of a tapped reminder, for an app that does not run yet, or null. */
+    private static String link;
+    private static boolean runs;
+
     static void open(Activity in, BloodView on) {
         activity = in;
         view = on;
+        runs = false;
+        link = null;
     }
 
     /** What the app should know before it draws. The app calls it on its own thread. */
@@ -61,6 +67,10 @@ final class Device {
         for (Map.Entry<String, ?> kept : store().getAll().entrySet()) {
             String value = (String) kept.getValue();
             add(out, pack("kept", kept.getKey(), value.substring(1, value.length() - 1)));
+        }
+        synchronized (Device.class) {
+            runs = true;
+            if (link != null) add(out, pack("visit", link));
         }
         add(out, Live.state());
         return out.toByteArray();
@@ -72,6 +82,14 @@ final class Device {
      */
     private static SharedPreferences store() {
         return activity.getSharedPreferences("onevein", Context.MODE_PRIVATE);
+    }
+
+    /** Opens the page of the reminder that was tapped, if {@code intent} is from one. */
+    static synchronized void visit(Intent intent) {
+        String page = intent.getStringExtra(Reminder.PAGE);
+        if (page == null || page.isEmpty()) return;
+        if (runs) tell("visit", page);
+        else link = page;
     }
 
     static void changed(Configuration now) {
@@ -110,6 +128,10 @@ final class Device {
             case "copy": activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text(parts, 1))); break;
             case "buzz": buzz(text(parts, 1)); break;
             case "photo": Photo.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("camera")); break;
+            case "remind":
+                Reminder.plan(activity, Integer.parseInt(text(parts, 1)), text(parts, 2), text(parts, 3), text(parts, 4), text(parts, 5), text(parts, 6).equals("daily"), Long.parseLong(text(parts, 7)));
+                break;
+            case "unremind": Reminder.drop(activity, text(parts, 1)); break;
             case "locate": Place.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("spot")); break;
             case "discard": discard(text(parts, 1)); break;
             case "state": Live.leave(activity, parts.get(1)); break;

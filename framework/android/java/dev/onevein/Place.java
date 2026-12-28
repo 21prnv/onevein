@@ -40,13 +40,13 @@ final class Place {
         }
         boolean may = allowed(activity, ROUGH) && (!exact || allowed(activity, EXACT));
         if (may) find(activity, n, exact);
-        else activity.requestPermissions(want.toArray(new String[0]), n * 2 + (exact ? 1 : 0));
+        else activity.requestPermissions(want.toArray(new String[0]), n * 4 + (exact ? 1 : 0));
     }
 
     static void decided(Activity activity, int code) {
         // A user who only allows a rough place gives the app that.
-        if (allowed(activity, ROUGH)) find(activity, code / 2, code % 2 == 1 && allowed(activity, EXACT));
-        else answer(code / 2, null, "not allowed");
+        if (allowed(activity, ROUGH)) find(activity, code / 4, code % 4 == 1 && allowed(activity, EXACT));
+        else answer(code / 4, null, "not allowed");
     }
 
     private static boolean allowed(Activity activity, String what) {
@@ -54,7 +54,7 @@ final class Place {
     }
 
     /** The permissions in the manifest of the app. */
-    private static List<String> named(Activity activity) {
+    static List<String> named(Activity activity) {
         try {
             PackageInfo about = activity.getPackageManager().getPackageInfo(activity.getPackageName(), PackageManager.GET_PERMISSIONS);
             return about.requestedPermissions == null ? new ArrayList<>() : Arrays.asList(about.requestedPermissions);

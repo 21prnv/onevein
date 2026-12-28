@@ -24,6 +24,8 @@ pub enum Msg {
     Write(str)
     /// Adds the task that was written.
     Add
+    /// Reminds the user of a task in an hour.
+    Remind(u64)
     Vein(vein.Event)
 }
 
@@ -168,7 +170,14 @@ fn task(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
         if i >= count { v.text("none", "There is no such task.", muted); return }
         v.text_box("name", title(s, i), .Fill, .Hug, big)
         v.text("state", if s.done[i] { "Done" } else { "Still open" }, muted)
+        let key = "remind/$i"
+        match s.env.load(key) {
+            .Done => v.text("reminder", "You get a reminder in an hour.", muted)
+            .Failed => v.text_box("reminder", s.env.trouble(key), .Fill, .Hug, muted)
+            _ => ()
+        }
         v.space()
+        if !s.done[i] { vein.button(mut v, s.env, "remind", "Remind me in an hour", .Quiet, .Remind(i)) }
         if s.done[i] { vein.button(mut v, s.env, "toggle", "Open it again", .Quiet, .Toggle(i)) } else {
             vein.button(mut v, s.env, "toggle", "Mark as done", .Main, .Toggle(i))
         }
@@ -216,10 +225,14 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
         .Toggle(i) => {
             s.done[i] = !s.done[i]
-            if s.done[i] { s.finished += 1 } else { s.finished -= 1 }
+            if s.done[i] { s.finished += 1; s.env.drop_reminder("remind/$i") } else { s.finished -= 1 }
             s.env.buzz(.Tap)
             if s.filter != 0 { refilter(mut s) }
             save_done(mut s)
+        }
+        .Remind(i) => {
+            let what = vein.Reminder { title: title(s, i), text: "This task is still open.", when: .After(3600.0), page: "task/$i" }
+            s.env.remind("remind/$i", what)
         }
         .Open(i) => s.env.open("task/$i")
         .Show(f) => { s.filter = f; s.env.scroll_to("tasks", 0.0); refilter(mut s) }

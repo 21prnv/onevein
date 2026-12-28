@@ -270,6 +270,33 @@ nothing was found within 30 seconds. It is always asked once, and an app can't f
 
 `examples/weather` has a button for the weather where you are.
 
+## Reminders
+
+A reminder is a notification that the app plans itself. The phone shows it also while the app is closed, without
+a server or the internet.
+
+```blood
+s.env.remind("water", vein.Reminder {
+    title: "Water the plants",
+    text: "The fern looks dry.",
+    when: .After(3600.0),              // or .Daily { hour: 8, minute: 30 }
+    page: "plant/2",                   // opens when the user taps it
+})
+s.env.drop_reminder("water")
+```
+
+A new reminder takes the place of an older one with the same name. The first time, the device asks the user, and
+the answer comes as an event for `"water"`. `s.env.trouble("water")` says it if the user does not want any.
+
+- **Android** needs two lines in `platforms/android/AndroidManifest.xml`, which new apps don't have:
+  `<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />` to show them, and one with
+  `RECEIVE_BOOT_COMPLETED` to plan them again after the phone restarts. A resting phone may show one some
+  minutes late.
+- **The web** only shows them while the page is open, and phones' browsers mostly don't show them at all.
+- Messages from a server (push) are not there yet.
+
+`examples/tasks` has a button that reminds you of a task.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -312,7 +339,8 @@ nothing was compared with Flutter.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
-- Not started: notifications.
+- **Notifications:** only those the app plans itself, not from a server. On the Mac they were built but not
+  tried.
 - Following the user's location while they move.
 - Video, and picking more than one photo at a time.
 
