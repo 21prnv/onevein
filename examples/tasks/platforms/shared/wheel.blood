@@ -1,0 +1,26 @@
+namespace shared
+
+/// Adds up scrolling so the app gets it once a frame. `ui` drops a scroll when the row under the
+/// finger has left the list since the last frame, which cuts a fast flick short on a slow phone.
+pub struct Wheel {
+    a: i32 = 0
+    b: i32 = 0
+    mods: u32 = 0
+    waiting: bool = false
+}
+
+/// Keeps scroll event `ev` for later.
+pub fn Wheel.add(mut w: Wheel, ev: ui.engine.HostEvent) {
+    w.a += ev.a
+    w.b += ev.b
+    w.mods = ev.mods
+    w.waiting = true
+}
+
+/// Everything added since the last call, as one event at time `now_ns`.
+pub fn Wheel.take(mut w: Wheel, now_ns: u64) -> Option<ui.engine.HostEvent> {
+    if !w.waiting { return .None }
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: w.mods, a: w.a, b: w.b, t_ns: now_ns }
+    w = Wheel {}
+    .Some(ev)
+}

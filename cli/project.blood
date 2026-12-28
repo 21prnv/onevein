@@ -1,0 +1,109 @@
+/// An app's settings, kept in `onevein.json`, and making a new app.
+namespace onevein
+
+const SETTINGS: str = "onevein.json"
+
+/// What `onevein.json` holds.
+@derive(std.Json, Eq, Show)
+pub struct Project {
+    /// The name people see.
+    name: str
+    /// The name the stores and phones know the app by, such as `com.company.app`.
+    id: str
+    version: str
+    /// Goes up by one for every upload to a store.
+    build: u64
+}
+
+/// Reads the settings in the current folder.
+fn Project.open() -> Project needs { std.sys.Fs } fails { Stop } {
+    let text = std.sys.Fs.read_text(SETTINGS) catch {
+        _ => fail Stop { message: "There is no $SETTINGS in this folder. Go to your app's folder, or make a new app with: onevein create my_app" }
+    }
+    let p = std.json.decode<Project>(text) catch {
+        _ => fail Stop { message: "$SETTINGS is not right. It needs a \"name\", an \"id\" and a \"version\" in quotes, and a \"build\" number." }
+    }
+    p.check()?
+    p
+}
+
+/// Stops on settings a platform would refuse later with a harder message.
+pub fn Project.check(p: Project) fails { Stop } {
+    if p.name.trim().is_empty() || p.name.contains("/") || p.name.contains(":") || p.name.contains("\n") {
+        fail Stop { message: "The app's name can't be empty or have / or : in it." }
+    }
+    if !good_id(p.id) {
+        fail Stop { message: "\"${p.id}\" can't be an app ID. Use small letters and numbers in two or more parts, such as com.company.app." }
+    }
+    if p.version.is_empty() || !std.bytes.of_str(p.version).all(|c| c == 46 || is_digit(c)) {
+        fail Stop { message: "The version can only have numbers and dots, such as 1.0.0." }
+    }
+}
+
+/// Whether Android and Apple both take `id`.
+pub fn good_id(id: str) -> bool {
+    let parts = id.split(".")
+    parts.len() > 1 && parts.all(|part| {
+        !part.is_empty() && is_letter(part.byte(0)) && std.bytes.of_str(part).all(|c| is_letter(c) || is_digit(c))
+    })
+}
+
+fn is_letter(c: u8) -> bool { c >= 97 && c <= 122 }
+
+fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+/// `text` with the project's settings in place of `{{name}}`, `{{id}}`, `{{version}}` and `{{build}}`.
+pub fn Project.fill(p: Project, text: str) -> str {
+    text.replace("{{name}}", escape_xml(p.name)).replace("{{id}}", p.id)
+        .replace("{{version}}", p.version).replace("{{build}}", "${p.build}")
+}
+
+/// `text` as it has to be written inside XML and HTML.
+pub fn escape_xml(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// Gives the Mac app its name, which its code needs for the window.
+fn Project.write_info(p: Project, folder: str) needs { std.sys.Fs } fails { Stop } {
+    let name = p.name.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
+    let text = "// Written by `onevein` from onevein.json.\nnamespace mac\n\nconst NAME: str = \"$name\"\n"
+    let path = "$folder/platforms/mac/info.blood"
+    let old = std.sys.Fs.read_text(path) catch { _ => "" }
+    if old != text { write(path, text)? }
+}
+
+/// The app's name for a folder called `folder`: `my_app` gives `My App`.
+pub fn title(folder: str) -> str {
+    let words: Vec<str> = []
+    for word in folder.replace("-", " ").replace("_", " ").split(" ") {
+        if word.is_empty() { continue }
+        let c = word.byte(0)
+        words.push(if is_letter(c) { "${std.text.from_utf8([c - 32]) catch { _ => "" }}${word[1..word.len()]}" } else { word.clone() })
+    }
+    std.text.join(words, " ")
+}
+
+/// An ID for the app called `name`, until the user picks one.
+pub fn first_id(name: str) -> str {
+    let out = ""
+    for c in std.bytes.of_str(name) {
+        if is_letter(c) || is_digit(c) { out.push(std.text.from_utf8([c]) catch { _ => "" }) }
+        if c >= 65 && c <= 90 { out.push(std.text.from_utf8([c + 32]) catch { _ => "" }) }
+    }
+    if out.is_empty() || !is_letter(out.byte(0)) { "com.example.app$out" } else { "com.example.$out" }
+}
+
+/// Makes a new app in the folder the user named.
+fn create(args: Args) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let .Some(folder) = args.target.clone() else { fail Stop { message: "Name the new app's folder, such as: onevein create my_app" } }
+    if std.sys.Fs.exists(folder) catch { e => fail about(e) } { fail Stop { message: "$folder is already there. Pick another name." } }
+    let last = std.path.file_name(folder) catch { _ => folder.clone() }
+    let name = title(last)
+    let p = Project { name: name.clone(), id: args.id.clone() ?? first_id(name), version: "0.1.0", build: 1 }
+    p.check()?
+    copy_all("${home()?}/template", folder)?
+    let json = std.json.format_pretty(std.json.encode(p)) catch { _ => std.json.encode(p) }
+    write("$folder/$SETTINGS", "$json\n")?
+    p.write_info(folder)?
+    say("Made ${p.name} in $folder. Your code is in $folder/app/app.blood.\n\nStart it with:\n  cd $folder\n  onevein run")
+}

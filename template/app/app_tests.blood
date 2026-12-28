@@ -1,0 +1,9 @@
+namespace app
+
+test "the button adds one" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, .Add, mut cmds)
+    on(mut s, .Add, mut cmds)
+    assert s.count == 2
+}

@@ -1,0 +1,7 @@
+/// The `onevein` command: makes, builds and runs apps.
+Package {
+    name: "onevein"
+    entry: "onevein.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

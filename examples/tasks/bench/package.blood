@@ -1,0 +1,11 @@
+/// Times the shared app with no window: how long one frame of scrolling takes for lists of any size.
+Package {
+    name: "bench"
+    entry: "bench.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "app" },
+        Dep { name: "shared" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

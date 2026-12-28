@@ -1,0 +1,34 @@
+namespace bench
+
+const FRAMES: u64 = 3000
+
+fn many(n: u64) -> app.State {
+    app.State { done: [i % 3 == 0 for i in 0..n], rows: [i for i in 0..n], finished: n / 3 }
+}
+
+/// Scrolls a list of `n` rows and returns the median and 95th percentile frame, in nanoseconds.
+fn scroll(n: u64) -> (u64, u64) {
+    let s = many(n)
+    let w = ui.Scene.open<app.Msg>(256, 402.0, 780.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    let times: Vec<u64> = []
+    for _ in 0..FRAMES {
+        let start = std.perf.now_ns()
+        w.input_with(mut s, .Wheel { x: 200.0, y: 600.0, dy: 7.0 }, app.draw, |mut s, move m, move c| {
+            app.on(mut s, move m, mut c)
+            move c
+        })
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+        times.push(std.perf.now_ns() - start)
+    }
+    times.sort()
+    (times[FRAMES / 2], times[FRAMES * 95 / 100])
+}
+
+pub fn main() needs { std.sys.Stdio } {
+    for n in [1000u64, 10_000, 100_000, 1_000_000] {
+        let (mid, high) = scroll(n)
+        std.sys.Stdio.eprintln("${n} rows: ${mid / 1000} us a frame, 95% under ${high / 1000} us")
+    }
+}

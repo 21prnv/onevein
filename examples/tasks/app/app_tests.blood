@@ -1,0 +1,61 @@
+namespace app
+
+const W: f32 = 400.0
+const H: f32 = 700.0
+
+fn step(mut s: State, mut w: ui.Scene<Msg>, mut sh: ui.FakeShell) { let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw) }
+
+fn send(mut s: State, mut w: ui.Scene<Msg>, ev: ui.Input) {
+    w.input_with(mut s, ev, draw, |mut s, move m, move c| { on(mut s, move m, mut c); move c })
+}
+
+test "a row toggles and the count follows" {
+    let s = State.new()
+    let w = ui.Scene.open<Msg>(64, W, H)
+    let sh = ui.FakeShell {}
+    step(mut s, mut w, mut sh)
+    let before = s.finished
+    let was = s.done[1]
+    let y = 150.0 + ROW * 2.0
+    send(mut s, mut w, .Down { x: 200.0, y })
+    send(mut s, mut w, .Up { x: 200.0, y })
+    let changed: u64 = 0
+    for i in 0..12u64 { if s.done[i] != (i % 3 == 0) { changed += 1 } }
+    assert changed == 1
+    assert s.finished != before
+    assert !was
+}
+
+test "scrolling moves the list and stops at both ends" {
+    let s = State.new()
+    let w = ui.Scene.open<Msg>(64, W, H)
+    let sh = ui.FakeShell {}
+    step(mut s, mut w, mut sh)
+    send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: 500.0 })
+    assert s.offset == 500.0
+    // `ui` drops a scroll if the row under the pointer left the list since the last frame.
+    step(mut s, mut w, mut sh)
+    send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: 100000000.0 })
+    let most = s.offset
+    assert most > ROW * (COUNT - 20).to_f32() && most < ROW * COUNT.to_f32()
+    step(mut s, mut w, mut sh)
+    send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: -100000000.0 })
+    assert s.offset == 0.0
+}
+
+test "filters show the right tasks" {
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Show(2), mut c)
+    assert s.rows.len() == s.finished && s.rows[1] == 3
+    on(mut s, .Toggle(3), mut c)
+    assert s.rows.len() == s.finished && s.rows[1] == 6
+    on(mut s, .Show(1), mut c)
+    assert s.rows.len() == COUNT - s.finished
+}
+
+test "only the rows on screen are built" {
+    let at = window(COUNT, 280_000.0, H)
+    assert at.first == 4998 && at.anchor == 5000 && at.end - at.first < 20
+    assert window(3, 0.0, H).end == 3
+}

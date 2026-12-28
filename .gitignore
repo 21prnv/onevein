@@ -1,0 +1,4 @@
+bin/
+vendor/
+.claude/
+.DS_Store

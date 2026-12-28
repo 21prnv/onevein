@@ -1,0 +1,26 @@
+namespace bench
+
+fn route(mut s: app.State, mut w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent) {
+    ui.ios.route_with(mut w, mut s, ev, app.draw, |mut s, move m, move c| { app.on(mut s, move m, mut c); move c })
+}
+
+/// Three fast scrolls of 500 points arrive before one frame is drawn. Returns the offset.
+fn flick(together: bool) -> f32 {
+    let s = app.State.new()
+    let w = ui.Scene.open<app.Msg>(64, 400.0, 700.0)
+    let sh = ui.FakeShell {}
+    let wheel = shared.Wheel {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, app.draw)
+    route(mut s, mut w, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 200 * 16, b: 400 * 16, t_ns: 1000 })
+    for i in 0..3u64 {
+        let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: -500 * 16, t_ns: 2000 + i }
+        if together { wheel.add(ev) } else { route(mut s, mut w, ev) }
+    }
+    if wheel.take(3000) is .Some(ev) { route(mut s, mut w, ev) }
+    s.offset
+}
+
+test "a fast flick is never cut short" {
+    assert flick(false) < 1500.0
+    assert flick(true) == 1500.0
+}

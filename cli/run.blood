@@ -1,0 +1,155 @@
+/// Building the app and opening it.
+namespace onevein
+
+/// Runs `onevein run`.
+fn run(args: Args) needs { std.sys.Host } fails { Stop } {
+    let p = Project.open()?
+    match args.target.clone() ?? "mac" {
+        "mac" => run_mac(p)?
+        "web" => run_web(p, args)?
+        "ios" => run_ios(p, args.device)?
+        "android" => run_android(p, args.device)?
+        other => { let _ = p.build_for(other)? }
+    }
+}
+
+/// Stays with the app until it closes, so anything it prints shows here.
+fn run_mac(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let app = p.build_for("mac")?
+    say("${p.name} is open. Close it, or press Ctrl+C, to stop.")
+    let out = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..std.sys.command("$app/Contents/MacOS/App") }) catch { e => fail about(e) }
+    if !(out.status is .Code { code: 0 }) { fail Stop { message: "${p.name} stopped with an error." } }
+}
+
+/// Serves the built site, to this computer only.
+layer Site(root: std.path.OsPath): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/*path", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_slice(req.path()) catch { _ => "/" }
+        http.serve_file(root, path, req, http.FileOptions { cache_control: .Some("no-store") })
+    }
+}
+
+fn run_web(p: Project, args: Args) needs { std.sys.Host } fails { Stop } {
+    let listener = http.listen(args.port) catch {
+        _ => fail Stop { message: "Port ${args.port} is in use. Pick another with: onevein run web --port ${args.port + 1}" }
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let _ = p.build_for("web")?
+    let root = std.sys.Fs.resolve("build/web") catch { e => fail about(e) }
+    let url = "http://localhost:${args.port}"
+    say("${p.name} is at $url. Press Ctrl+C to stop.")
+    if args.open { let _ = works("open", [url]) }
+    provide { Site(std.path.OsPath.from_str(root)) } {
+        http.serve_on(listener, http.ServeOptions {}, |_| .Continue) catch {
+            std.sys.IoError { path, kind } => fail Stop { message: "The web server stopped: ${kind.message()} $path" }
+            _ => fail Stop { message: "The web server has two pages at one address." }
+        }
+    }
+}
+
+fn run_ios(p: Project, wanted: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let phones = Phone.list(call("xcrun", ["simctl", "list", "devices", "available"])?)
+    let phone = pick(phones, wanted)?
+    let app = p.build_for("ios")?
+    if !phone.on {
+        say("Starting ${phone.name}...")
+        call("xcrun", ["simctl", "boot", phone.id.clone()])?
+    }
+    call("xcrun", ["simctl", "bootstatus", phone.id.clone()])?
+    let _ = works("open", ["-a", "Simulator"])
+    call("xcrun", ["simctl", "install", phone.id.clone(), app.clone()])?
+    call("xcrun", ["simctl", "launch", "--terminate-running-process", phone.id.clone(), p.id.clone()])?
+    say("${p.name} is open on ${phone.name}.")
+}
+
+/// A simulator, emulator or phone.
+@derive(Eq, Show)
+pub struct Phone { name: str, id: str, on: bool }
+
+/// Reads the simulators out of what `simctl list devices` prints, oldest iOS first.
+pub fn Phone.list(text: str) -> Vec<Phone> {
+    let out: Vec<Phone> = []
+    for line in text.lines() {
+        // Such as "    iPhone 17 Pro (36F6661E-C98E-43F2-B73B-1AB1022E933E) (Booted)".
+        let words = line.trim()
+        if !words.starts_with("iPhone") { continue }
+        let parts = words.split(" (")
+        for i in 1..parts.len() {
+            let id = parts[i].replace(")", "").trim().clone()
+            if id.len() != 36 { continue }
+            out.push(Phone { name: std.text.join(parts.slice(0, i), " ("), id, on: words.ends_with("(Booted)") })
+        }
+    }
+    out
+}
+
+/// The phone the user asked for, or else one that is already on, or else the newest.
+pub fn pick(phones: Vec<Phone>, wanted: Option<str>) -> Phone fails { Stop } {
+    let names = std.text.join([p.name.clone() for p in phones], ", ")
+    let best: Option<Phone> = .None
+    for p in phones {
+        if wanted is .Some(w) {
+            if p.id == w || p.name == w { return p.clone() }
+        } else if best is .None || p.on || !(best is .Some(b) && b.on) {
+            best = .Some(p.clone())
+        }
+    }
+    if wanted is .Some(w) { fail Stop { message: "There is no phone called \"$w\". You have: $names" } }
+    best ?? fail Stop { message: "There is no phone to run on. Add one in Xcode or Android Studio." }
+}
+
+fn run_android(p: Project, wanted: Option<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let sdk = sdk()?
+    let adb = "$sdk/platform-tools/adb"
+    if !is_there(adb) { fail missing("Android SDK Platform-Tools") }
+    let phones = attached(adb)?
+    for name in call("$sdk/emulator/emulator", ["-list-avds"])?.lines() {
+        if !name.is_empty() && !phones.any(|x| x.name == name) { phones.push(Phone { name: name.clone(), id: "", on: false }) }
+    }
+    let phone = pick(phones, wanted)?
+    let app = p.build_for("android")?
+    if !phone.on { phone = start_emulator(sdk, adb, phone.name)? }
+    say("Installing on ${phone.name}...")
+    call(adb, ["-s", phone.id.clone(), "install", "-r", app.clone()])?
+    call(adb, ["-s", phone.id.clone(), "shell", "am", "start", "-W", "-n", "${p.id}/dev.onevein.MainActivity"])?
+    say("${p.name} is open on ${phone.name}.")
+}
+
+/// The Android phones and emulators that are on.
+fn attached(adb: str) -> Vec<Phone> needs { std.sys.Process } fails { Stop } {
+    let out: Vec<Phone> = []
+    for line in call(adb, ["devices"])?.lines() {
+        if !line.ends_with("\tdevice") { continue }
+        let id = line.split("\t")[0].clone()
+        let what = if id.starts_with("emulator-") { ["emu", "avd", "name"] } else { ["shell", "getprop", "ro.product.model"] }
+        let ask: Vec<str> = ["-s", id.clone()]
+        for w in what { ask.push(w.clone()) }
+        out.push(Phone { name: call(adb, ask)?.lines()[0].trim().clone(), id, on: true })
+    }
+    out
+}
+
+/// Starts the emulator called `name` and waits until it can take an app.
+fn start_emulator(sdk: str, adb: str, name: str) -> Phone needs { std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    say("Starting $name. This can take a minute...")
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(std.sys.Command { args: ["-avd", name.clone()], ..std.sys.command("$sdk/emulator/emulator") }, options) catch { e => fail about(e) }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => ()
+        .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child)
+    }
+    for _ in 0..180u64 {
+        std.time.sleep(std.time.seconds(1))
+        for phone in attached(adb) catch { _ => [] } {
+            if phone.name != name { continue }
+            let ready = call(adb, ["-s", phone.id.clone(), "shell", "getprop", "sys.boot_completed"]) catch { _ => "" }
+            if ready.trim() == "1" { return phone.clone() }
+        }
+    }
+    fail Stop { message: "$name did not start in 3 minutes. Start it from Android Studio, then try again." }
+}

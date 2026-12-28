@@ -1,0 +1,124 @@
+/// Files, and running the other programs a build needs.
+namespace onevein
+
+/// Writes a line for the user.
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") catch { _ => () } }
+
+fn about(e: std.sys.IoError) -> Stop { Stop { message: "${e.path}: ${e.kind.message()}" } }
+
+/// OneVein's own folder, which holds `bin` and `template`.
+fn home() -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let me = std.sys.Fs.resolve(std.sys.Process.self_path()?)? catch { e => fail about(e) }
+    let bin = std.path.parent(me) catch { _ => "." }
+    std.path.parent(bin) catch { _ => "." }
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { Stop } { put(path, std.bytes.of_str(text))? }
+
+fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Stop } {
+    let fd = std.sys.Fs.open(path, .Truncate) catch { e => fail about(e) }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes) catch { e => fail about(e) }
+}
+
+fn new_folder(path: str) needs { std.sys.Fs } fails { Stop } { std.sys.Fs.make_dir_all(path) catch { e => fail about(e) } }
+
+/// Removes `path` and makes it again, empty.
+fn empty_folder(path: str) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.remove_tree(path) catch { e => fail about(e) }
+    new_folder(path)?
+}
+
+fn copy(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+    put(to, std.sys.Fs.read(from) catch { e => fail about(e) })?
+}
+
+/// Copies the folder `from`, leaving out anything a build made.
+fn copy_all(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+    new_folder(to)?
+    for entry in std.sys.Fs.list(from) catch { e => fail about(e) } {
+        if entry.name == "build" || entry.name == "native" || entry.name == ".DS_Store" { continue }
+        if entry.kind == .Dir {
+            copy_all("$from/${entry.name}", "$to/${entry.name}")?
+        } else {
+            copy("$from/${entry.name}", "$to/${entry.name}")?
+        }
+    }
+}
+
+/// Runs `program` and returns what it printed. If it fails, the user sees all of its output.
+fn call(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Stop } {
+    let out = attempt(program, args) catch {
+        e => fail Stop { message: "Could not start $program: ${e.kind.message()}" }
+    }
+    if !(out.status is .Code { code: 0 }) { fail Stop { message: "${out.stdout}${out.stderr}\n$program failed." } }
+    out.stdout
+}
+
+fn attempt(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(std.sys.Command { args: args.clone(), ..std.sys.command(program) })?
+}
+
+/// Whether `program` starts and ends well.
+fn works(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let out = attempt(program, args) catch { _ => return false }
+    out.status is .Code { code: 0 }
+}
+
+/// Runs Blood's own command, with `settings` such as `BLOOD_CC=clang` added to the environment.
+fn blood(settings: Vec<str>, args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let mine = "${user_home()}/.blood/bin/blood"
+    let program = if works("blood", ["-V"]) { "blood" } else if is_there(mine) { mine } else {
+        fail Stop { message: "Blood is not installed. Get version 0.0.25 from github.com/anomalyco/blood/releases" }
+    }
+    let all = settings.clone()
+    all.push(program)
+    for a in args { all.push(a.clone()) }
+    let out = attempt("env", all) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
+    if !(out.status is .Code { code: 0 }) { fail Stop { message: "${out.stdout}${out.stderr}\nBlood could not finish. The reason is above." } }
+}
+
+fn user_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
+
+/// The entry with the highest version number in `names`, such as `36.1.0` or `android-36`.
+pub fn newest(names: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    for name in names {
+        if best is .Some(b) && !newer(name, b) { continue }
+        best = .Some(name.clone())
+    }
+    best
+}
+
+fn newer(a: str, b: str) -> bool {
+    let (x, y) = (numbers(a), numbers(b))
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let (m, n) = (x.get_cloned(i) ?? 0, y.get_cloned(i) ?? 0)
+        if m != n { return m > n }
+    }
+    false
+}
+
+/// The numbers in `text`, in order.
+fn numbers(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let inside = false
+    for c in std.bytes.of_str(text) {
+        if !is_digit(c) { inside = false; continue }
+        let d = (c - 48).to_u64()
+        if inside { let last = out.len() - 1; out[last] = out[last] * 10 + d } else { out.push(d) }
+        inside = true
+    }
+    out
+}
+
+/// The newest version inside `folder`, as a full path.
+fn newest_in(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let found = std.sys.Fs.list(folder) catch { _ => return .None }
+    match newest([e.name.clone() for e in found if e.kind == .Dir && !e.hidden]) {
+        .Some(name) => .Some("$folder/$name")
+        .None => .None
+    }
+}

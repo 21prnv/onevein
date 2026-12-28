@@ -1,0 +1,11 @@
+/// Opens the app in a Mac window.
+Package {
+    name: "mac"
+    entry: "mac.main"
+    caps: []
+    deps: [
+        Dep { name: "app" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+    ]
+}

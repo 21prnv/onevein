@@ -1,0 +1,88 @@
+/// Reads what the user typed and starts the right job.
+namespace onevein
+
+const HELP: str = "OneVein: one app for Mac, web, iPhone and Android, written in Blood.
+
+  onevein create <folder>          Make a new app
+  onevein run [mac|web|ios|android]    Build the app and open it (mac if you name none)
+  onevein build [mac|web|ios|android]  Build the app (all four if you name none)
+
+Options
+  --id com.company.app   create: the app's ID in the stores
+  --device NAME          run: which simulator, emulator or phone to use
+  --port 4820            run web: the port to use
+  --no-open              run web: do not open the browser
+
+Use run and build inside your app's folder."
+
+/// Why a job stopped, in words the user can act on.
+@derive(Eq, Show)
+pub struct Stop { message: str }
+
+/// What the user typed after `onevein`.
+@derive(Eq, Show)
+pub struct Args {
+    verb: str = "help"
+    /// The folder for `create`, or the platform for `run` and `build`.
+    target: Option<str> = .None
+    id: Option<str> = .None
+    device: Option<str> = .None
+    port: u16 = 4820
+    open: bool = true
+}
+
+/// Reads the words in `words`.
+pub fn Args.read(words: Vec<str>) -> Args fails { Stop } {
+    let args = Args {}
+    let plain: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i].clone()
+        match word {
+            "-h" | "--help" => return Args {}
+            "--no-open" => args.open = false
+            "--id" | "--device" | "--port" => {
+                i += 1
+                if i == words.len() { fail Stop { message: "$word needs a value after it." } }
+                let value = words[i].clone()
+                match word {
+                    "--id" => args.id = .Some(value)
+                    "--device" => args.device = .Some(value)
+                    _ => args.port = port(value)?
+                }
+            }
+            _ => {
+                if word.starts_with("-") { fail Stop { message: "There is no option $word. Try: onevein help" } }
+                plain.push(word)
+            }
+        }
+        i += 1
+    }
+    if plain.len() > 2 { fail Stop { message: "\"${plain[2]}\" is one word too many. Try: onevein help" } }
+    if plain.len() > 0 { args.verb = plain[0].clone() }
+    if plain.len() > 1 { args.target = .Some(plain[1].clone()) }
+    args
+}
+
+fn port(text: str) -> u16 fails { Stop } {
+    let n = std.num.parse_u64(text) catch { _ => 0 }
+    if n == 0 || n > 65535 { fail Stop { message: "--port needs a number from 1 to 65535." } }
+    n.to_u16()
+}
+
+fn start(words: Vec<str>) needs { std.sys.Host } fails { Stop } {
+    let args = Args.read(words)?
+    match args.verb {
+        "help" => say(HELP)
+        "create" => create(args)?
+        "build" => build(args)?
+        "run" => run(args)?
+        _ => fail Stop { message: "There is no command \"${args.verb}\". Try: onevein help" }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { start(std.os.args())?; 0 } catch { Stop { message } => { std.sys.Stdio.eprintln(message); 1 } }
+    }
+}

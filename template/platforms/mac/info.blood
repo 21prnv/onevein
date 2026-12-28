@@ -1,0 +1,4 @@
+// Written by `onevein` from onevein.json.
+namespace mac
+
+const NAME: str = "My App"

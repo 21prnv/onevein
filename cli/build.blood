@@ -1,0 +1,215 @@
+/// Building the app for each platform. Finished apps go in `build/<platform>`, and everything else
+/// a build makes goes in `build/.work`.
+namespace onevein
+
+const PLATFORMS: [str; 4] = ["mac", "web", "ios", "android"]
+const OLDEST_IOS: str = "17.4"
+const OLDEST_ANDROID: str = "28"
+
+/// Runs `onevein build`.
+fn build(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let p = Project.open()?
+    if args.target is .Some(platform) { let _ = p.build_for(platform)?; return }
+    let failed: Vec<str> = []
+    for platform in PLATFORMS {
+        try { let _ = p.build_for(platform)? } catch { Stop { message } => { say(message); failed.push(platform.clone()) } }
+    }
+    if failed.len() > 0 { fail Stop { message: "Could not build for: ${std.text.join(failed, ", ")}" } }
+}
+
+/// Builds for `platform` and returns the path of the finished app.
+fn Project.build_for(p: Project, platform: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    if !(platform is "mac" | "web" | "ios" | "android") {
+        fail Stop { message: "There is no platform \"$platform\". Pick mac, web, ios or android." }
+    }
+    say("Building ${p.name} for $platform...")
+    let start = std.perf.now_ns()
+    let kit = Kit.open()?
+    empty_folder("build/$platform")?
+    new_folder("build/.work/$platform")?
+    let made = match platform {
+        "mac" => p.build_mac()?
+        "web" => p.build_web(kit)?
+        "ios" => p.build_ios(kit)?
+        _ => p.build_android(kit)?
+    }
+    let tenths = (std.perf.now_ns() - start) / 100_000_000
+    say("Built $made in ${tenths / 10}.${tenths % 10} s")
+    made
+}
+
+/// Where Blood's own platform code is on this computer.
+struct Kit { ui: str, web: str, android: str }
+
+/// Finds the exact versions `package.lock` names, and has Blood download them if they are missing.
+fn Kit.open() -> Kit needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let lock = std.sys.Fs.read_text("package.lock") catch { _ => fail Stop { message: "package.lock is missing. Make it with: blood pkg lock" } }
+    let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "${user_home()}/.cache/blood/v1/pkgs"
+    let kit = Kit { ui: "$store/${locked(lock, "ui")?}", web: "$store/${locked(lock, "ui.web")?}", android: "$store/${locked(lock, "ui.android")?}" }
+    if !is_there(kit.ui) || !is_there(kit.web) || !is_there(kit.android) { blood([], ["pkg", "fetch"])? }
+    kit
+}
+
+/// The content hash `lock` gives for the package `name`, which is also its folder in the store.
+pub fn locked(lock: str, name: str) -> str fails { Stop } {
+    let mark = "hash: \"blake3:"
+    try {
+        let at = lock.find("name: \"$name\"")?
+        let from = lock.find_from(mark, at)? + mark.len()
+        lock[from..lock.find_from("\"", from)?].clone()
+    } catch { std.NotFound { .. } => fail Stop { message: "package.lock does not list $name. Make it again with: blood pkg lock" } }
+}
+
+/// Copies the text file `from` with the project's settings filled in.
+fn Project.fill_file(p: Project, from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+    let text = std.sys.Fs.read_text(from) catch {
+        std.sys.IoError { path, kind } => fail Stop { message: "$path: ${kind.message()}" }
+        std.Malformed { .. } => fail Stop { message: "$from is not a text file." }
+    }
+    write(to, p.fill(text))?
+}
+
+fn Project.build_mac(p: Project) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let app = "build/mac/${p.name}.app"
+    p.write_info(".")?
+    new_folder("$app/Contents/MacOS")?
+    blood([], ["build", "mac.main", "-o", "$app/Contents/MacOS/App"])?
+    p.fill_file("platforms/mac/Info.plist", "$app/Contents/Info.plist")?
+    call("codesign", ["-s", "-", "--force", app.clone()])?
+    app
+}
+
+fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let out = "build/web"
+    // The Android NDK has the only WebAssembly linker most computers already have.
+    let settings: Vec<str> = []
+    if std.sys.Env.var("BLOOD_WASM_LD") is .None {
+        let tools = ndk_tools() catch {
+            _ => fail Stop { message: "The web build needs a WebAssembly linker. The Android NDK has one: in Android Studio, open SDK Manager, then SDK Tools, and tick NDK. If you have your own, set BLOOD_WASM_LD to its path." }
+        }
+        settings = ["BLOOD_CC=$tools/clang", "BLOOD_WASM_LD=$tools/wasm-ld"]
+    }
+    blood(settings, ["build", "web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"])?
+    for name in ["abi", "trap", "host", "window", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
+    copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
+    p.fill_file("platforms/web/index.html", "$out/index.html")?
+    out
+}
+
+/// Builds for the iPhone simulator. A real iPhone needs an Apple signing certificate.
+fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !works("xcrun", ["--sdk", "iphonesimulator", "--show-sdk-path"]) {
+        fail Stop { message: "The iPhone build needs Xcode. Get it from the Mac App Store, then open it once." }
+    }
+    let (work, app) = ("build/.work/ios", "build/ios/${p.name}.app")
+    new_folder(app)?
+    blood([], ["build", "ios", "--emit", "staticlib", "--target", "ios-sim-arm64", "--emit-header", "$work/BloodApp.h", "-o", "$work/libapp.a"])?
+    let args: Vec<str> = [
+        "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios$OLDEST_IOS-simulator", "-O2", "-fobjc-arc", "-fmodules",
+        "-I$work", "-I${kit.ui}/ios", "platforms/ios/main.m", "${kit.ui}/ios/BloodViewController.m", "${kit.ui}/mac/metal_mac.m",
+        "$work/libapp.a", "-lz", "-lc++", "-o", "$app/App",
+    ]
+    for name in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface"] {
+        args.push("-framework")
+        args.push(name.clone())
+    }
+    call("xcrun", args)?
+    p.fill_file("platforms/ios/Info.plist", "$app/Info.plist")?
+    call("codesign", ["-s", "-", "--force", app.clone()])?
+    app
+}
+
+fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let sdk = sdk()?
+    let ndk = ndk()?
+    let .Some(tools) = newest_in("$sdk/build-tools") else { fail missing("Android SDK Build-Tools") }
+    let .Some(platform) = newest_in("$sdk/platforms") else { fail missing("an Android SDK Platform") }
+    let jar = "$platform/android.jar"
+    let java = java()?
+    let (work, apk) = ("build/.work/android", "build/android/${p.name}.apk")
+
+    // Blood's C files have to sit inside the package that compiles them.
+    let native = "platforms/android/native"
+    empty_folder(native)?
+    copy_all("${kit.android}/host", "$native/android/host")?
+    copy("${kit.android}/AndroidApp.h", "$native/android/AndroidApp.h")?
+    new_folder("$native/mac")?
+    copy("${kit.ui}/mac/ui_types.h", "$native/mac/ui_types.h")?
+    for name in ["ui_host_abi", "ui_host_abi_gen", "ui_clips", "ui_icons"] { copy("${kit.ui}/$name.h", "$native/$name.h")? }
+
+    empty_folder(work)?
+    new_folder("$work/apk/lib/arm64-v8a")?
+    new_folder("$work/classes")?
+    blood(["ANDROID_NDK_HOME=$ndk"], ["build", "android", "--emit", "cdylib", "--target", "android-arm64", "-o", "$work/apk/lib/arm64-v8a/libapp.so"])?
+
+    let compile: Vec<str> = ["-nowarn", "--release", "11", "-cp", jar.clone(), "-d", "$work/classes"]
+    for path in files("platforms/android/java", ".java")? { compile.push(path.clone()) }
+    for path in files("${kit.android}/java", ".java")? { compile.push(path.clone()) }
+    call("$java/bin/javac", compile)?
+    let shrink: Vec<str> = ["JAVA_HOME=$java", "$tools/d8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]
+    for path in files("$work/classes", ".class")? { shrink.push(path.clone()) }
+    call("env", shrink)?
+
+    p.fill_file("platforms/android/AndroidManifest.xml", "$work/AndroidManifest.xml")?
+    call("$tools/aapt2", ["link", "-o", "$work/base.apk", "--manifest", "$work/AndroidManifest.xml", "-I", jar])?
+    call("$java/bin/jar", ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"])?
+    call("$tools/zipalign", ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
+    call("env", ["JAVA_HOME=$java", "$tools/apksigner", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
+    apk
+}
+
+/// The key Android Studio signs test builds with. It is the same for every app, and its password is public.
+fn test_key(java: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let key = "${user_home()}/.android/debug.keystore"
+    if !is_there(key) {
+        new_folder("${user_home()}/.android")?
+        call("$java/bin/keytool", [
+            "-genkeypair", "-keystore", key.clone(), "-storepass", "android", "-keypass", "android", "-alias", "androiddebugkey",
+            "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US",
+        ])?
+    }
+    key
+}
+
+/// Every file under `folder` whose name ends in `ending`.
+fn files(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(folder) catch { e => fail about(e) } {
+        let path = "$folder/${entry.name}"
+        if entry.kind == .Dir { for inner in files(path, ending)? { out.push(inner.clone()) } } else if path.ends_with(ending) { out.push(path) }
+    }
+    out
+}
+
+fn missing(part: str) -> Stop {
+    Stop { message: "The Android build needs $part. In Android Studio, open SDK Manager and install it." }
+}
+
+/// The Android SDK's folder.
+fn sdk() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    let path = std.sys.Env.var("ANDROID_HOME") ?? "${user_home()}/Library/Android/sdk"
+    if !is_there(path) { fail Stop { message: "The Android build needs the Android SDK. Install Android Studio and open it once, or set ANDROID_HOME." } }
+    path
+}
+
+fn ndk() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    if std.sys.Env.var("ANDROID_NDK_HOME") is .Some(path) { return path }
+    newest_in("${sdk()?}/ndk") ?? fail missing("the NDK (under SDK Tools)")
+}
+
+/// The folder with the NDK's `clang` and `wasm-ld`.
+fn ndk_tools() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
+    let host = newest_in("${ndk()?}/toolchains/llvm/prebuilt") ?? fail missing("the NDK (under SDK Tools)")
+    "$host/bin"
+}
+
+/// A Java folder: the user's own, or the one inside Android Studio.
+fn java() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if std.sys.Env.var("JAVA_HOME") is .Some(path) && is_there("$path/bin/javac") { return path }
+    let found = attempt("/usr/libexec/java_home", []) catch { _ => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
+    let path = found.stdout.trim()
+    if found.status is .Code { code: 0 } && is_there("$path/bin/javac") { return path }
+    let studio = "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    if is_there(studio) { return studio }
+    fail Stop { message: "The Android build needs Java. Install Android Studio, which includes it." }
+}

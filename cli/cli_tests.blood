@@ -1,0 +1,60 @@
+namespace onevein
+
+test "the words after onevein are read" {
+    assert Args.read(["run", "web", "--port", "5000", "--no-open"])? == Args { verb: "run", target: .Some("web"), port: 5000, open: false }
+    assert Args.read(["create", "shop", "--id", "com.acme.shop"])? == Args { verb: "create", target: .Some("shop"), id: .Some("com.acme.shop") }
+    assert Args.read([])?.verb == "help"
+}
+
+fn refused(words: Vec<str>) -> str { try { let _ = Args.read(words)?; "" } catch { Stop { message } => message } }
+
+test "wrong words are explained" {
+    assert refused(["run", "--fast"]).contains("no option --fast")
+    assert refused(["run", "web", "--port", "99999"]).contains("1 to 65535")
+    assert refused(["run", "--device"]).contains("needs a value")
+    assert refused(["run", "web", "ios"]).contains("one word too many")
+}
+
+test "a folder name gives a name and an ID" {
+    assert title("my_app") == "My App" && title("photo-shop") == "Photo Shop" && title("Tasks") == "Tasks"
+    assert first_id("My App") == "com.example.myapp" && first_id("2048") == "com.example.app2048"
+}
+
+test "only IDs that every store takes are allowed" {
+    assert good_id("com.example.app") && good_id("dev.shop2")
+    for id in ["app", "com..app", "com.2048", "Com.App", "com.my-app", "com.my_app", ""] { assert !good_id(id) }
+}
+
+test "names are safe inside a page" {
+    let p = Project { name: "Tom & \"Jo\" <3", id: "com.tom.jo", version: "1.2", build: 7 }
+    assert p.fill("{{name}} {{id}} {{version}} {{build}}") == "Tom &amp; &quot;Jo&quot; &lt;3 com.tom.jo 1.2 7"
+}
+
+test "the newest installed version is used" {
+    assert newest(["27.1.12297006", "28.2.13676358", "9.0.1"]) == .Some("28.2.13676358")
+    assert newest(["android-36", "android-36.1", "android-35"]) == .Some("android-36.1")
+    assert newest([]) is .None
+}
+
+test "package hashes are found in the lock" {
+    let lock = "name: \"ui.app\"\n hash: \"blake3:aa\"\n name: \"ui\"\n url: \"x\"\n hash: \"blake3:bb\"\n"
+    assert locked(lock, "ui")? == "bb" && locked(lock, "ui.app")? == "aa"
+}
+
+const SIMULATORS: str = "-- iOS 18.0 --
+    iPhone 16 (11111111-2222-3333-4444-555555555555) (Shutdown)
+    iPad mini (22222222-2222-3333-4444-555555555555) (Shutdown)
+-- iOS 26.5 --
+    iPhone SE (3rd generation) (33333333-2222-3333-4444-555555555555) (Shutdown)
+    iPhone 17 Pro (44444444-2222-3333-4444-555555555555) (Booted)
+    iPhone 17 (55555555-2222-3333-4444-555555555555) (Shutdown)
+"
+
+test "a phone that is on is picked first" {
+    let phones = Phone.list(SIMULATORS)
+    assert phones.len() == 4 && phones[1].name == "iPhone SE (3rd generation)"
+    assert pick(phones, .None)?.name == "iPhone 17 Pro"
+    assert pick(phones, .Some("iPhone 16"))?.id.starts_with("1111")
+    phones[2].on = false
+    assert pick(phones, .None)?.name == "iPhone 17"
+}
