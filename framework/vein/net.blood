@@ -23,6 +23,8 @@ pub struct Ask {
     headers: Vec<(str, str)> = []
     /// What to send along. A GET sends none.
     body: str = ""
+    /// A photo to send in place of `body`, by the name `Env.picked` gave. It is a JPEG.
+    photo: str = ""
 }
 
 /// One request, and what came back for it.
@@ -32,7 +34,7 @@ pub struct Request {
     n: u32
     load: Load = .Waiting
     status: u32 = 0
-    /// Why no answer came: "offline", "slow" or nothing.
+    /// Why no answer came: "offline", "slow" or nothing. For a photo, "no camera" or "denied".
     why: str = ""
     body: Vec<u8> = []
 }
@@ -43,24 +45,31 @@ pub fn Env.get(mut e: Env, key: str, url: str) { e.ask(key, Ask { url: url.clone
 
 /// Sends any other request, such as one that stores something: `Ask { method: "POST", .. }`.
 pub fn Env.ask(mut e: Env, key: str, what: Ask) {
-    e.stop(key)
-    e.asked += 1
-    let n = e.asked
-    let new = true
-    for i in 0..e.requests.len() {
-        if e.requests[i].key != key { continue }
-        e.requests[i].n = n
-        e.requests[i].load = .Waiting
-        new = false
-    }
-    if new { e.requests.push(Request { key: key.clone(), n }) }
+    let n = e.begin(key)
     let m = Message.new("ask")
     m.add("$n")
     m.add(what.method)
     m.add(what.url)
     m.add(what.body)
+    m.add(what.photo)
+    if !what.photo.is_empty() && !what.headers.any(|h| h.0.lower() == "content-type") { m.add("Content-Type"); m.add("image/jpeg") }
     for (name, value) in what.headers { m.add(name); m.add(value) }
     e.calls.push(move m)
+}
+
+/// Starts to wait for something under the name `key`. Returns the number the device answers with.
+fn Env.begin(mut e: Env, key: str) -> u32 {
+    e.stop(key)
+    e.asked += 1
+    let n = e.asked
+    for i in 0..e.requests.len() {
+        if e.requests[i].key != key { continue }
+        e.requests[i].n = n
+        e.requests[i].load = .Waiting
+        return n
+    }
+    e.requests.push(Request { key: key.clone(), n })
+    n
 }
 
 /// `text` as it can stand in an address, such as "https://example.com/find?q=${vein.encoded(words)}".
@@ -118,6 +127,9 @@ pub fn Env.trouble(e: Env, key: str) -> str {
         return match r.why {
             "offline" => "There is no internet connection."
             "slow" => "The server took too long to answer."
+            "no camera" => "There is no camera here."
+            "denied" => "The app may not use the camera. You can allow it in the settings of your device."
+            "no photo" => "That photo could not be read."
             _ => "The server could not be reached."
         }
     }
@@ -141,7 +153,7 @@ pub fn Env.pretend(mut e: Env, key: str, status: u32, body: str) -> Event {
 fn Env.answer(mut e: Env, n: u32, status: u32, why: str, move body: Vec<u8>) -> bool {
     for i in 0..e.requests.len() {
         if e.requests[i].n != n || !(e.requests[i].load is .Waiting) { continue }
-        e.requests[i].load = if status >= 200 && status < 300 { .Done } else { .Failed }
+        e.requests[i].load = if status >= 200 && status < 300 { .Done } else if why == "cancelled" { .Idle } else { .Failed }
         e.requests[i].status = status
         e.requests[i].why = why.clone()
         // Without an answer, the last one is still the best there is.

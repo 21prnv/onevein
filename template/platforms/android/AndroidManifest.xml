@@ -13,5 +13,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name="dev.onevein.Door" android:authorities="{{id}}.door" android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

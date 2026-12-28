@@ -122,7 +122,7 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     for name in ["abi", "trap", "host", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
     // `host.js` loads `window.js`, so OneVein's own goes there and loads Blood's.
     copy("${kit.web}/js/window.js", "$out/blood_window.js")?
-    copy("$FRAMEWORK/web/window.js", "$out/window.js")?
+    for name in ["window", "photo"] { copy("$FRAMEWORK/web/$name.js", "$out/$name.js")? }
     copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
     p.fill_file("platforms/web/index.html", "$out/index.html")?
     if kit.live {
@@ -146,11 +146,12 @@ fn Project.build_ios(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     let code = code_ios(kit)?
     let args: Vec<str> = [
         "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios$OLDEST_IOS-simulator", "-O2", "-fobjc-arc", "-fmodules",
-        "-I$work", "-I${kit.ui}", "$FRAMEWORK/ios/main.m", "$FRAMEWORK/ios/OneVeinController.m", "$FRAMEWORK/mac/device.m", "${kit.ui}/mac/metal_mac.m",
+        "-I$work", "-I${kit.ui}", "$FRAMEWORK/ios/main.m", "$FRAMEWORK/ios/OneVeinController.m", "$FRAMEWORK/mac/device.m", "$FRAMEWORK/mac/photo.m",
+        "${kit.ui}/mac/metal_mac.m",
         "-lz", "-lc++", "-o", "$app/App",
     ]
     if kit.live { args.push("-DONEVEIN_LIVE"); copy(code, "$app/live.dylib")? } else { args.push(code) }
-    for name in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface"] {
+    for name in ["UIKit", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "CoreVideo", "IOSurface", "AVFoundation", "PhotosUI"] {
         args.push("-framework")
         args.push(name.clone())
     }

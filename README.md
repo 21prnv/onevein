@@ -219,6 +219,33 @@ s.env.buzz(.Done)                            // a short vibration: .Tap, .Done o
 without a share menu copies the text instead, and says so. Vibration works on phones, on a Mac with a finger
 on its trackpad, and on the web only in some Android browsers.
 
+## Photos from the camera and the library
+
+```blood
+s.env.photo("me", .Camera)   // or .Library
+```
+
+When the user is done, `on` gets an event, as with an answer from the internet:
+
+```blood
+.Vein(e) => {
+    s.env.on(e)
+    if e.answers("me") && s.env.picked("me") is .Some(photo) { s.me = photo.clone() }
+}
+```
+
+`photo` is a name such as `photo:3f2a.jpg`. Give it to `vein.Picture` to show the photo, to `s.env.save` to find
+it again next time, and to a request to send it: `vein.Ask { url, method: "PUT", photo }`. The device keeps the
+photo until you call `s.env.discard(photo)`.
+
+- Every photo is an upright JPEG of at most 4096 pixels a side, without the place where it was taken.
+- If the user closes the camera or the library, nothing happens. If something is wrong, `s.env.trouble("me")` says it.
+- A Mac opens a window to pick a file for both. A browser opens the camera only on a phone.
+- An iPhone shows the user why you want the camera. The sentence is in `platforms/ios/Info.plist`.
+- The app never sees the rest of the library, so it needs no permission for it.
+
+`examples/photos` uses all of it.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -230,7 +257,7 @@ on its trackpad, and on the web only in some Android browsers.
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
 | `examples/weather/` | The weather in any city, from a public server. |
-| `examples/photos/` | A gallery of 100 photos, from a public server. |
+| `examples/photos/` | A gallery of 100 photos from a public server, and your own. |
 
 `bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
 
@@ -261,7 +288,8 @@ nothing was compared with Flutter.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
-- Not started: camera, location and notifications.
+- Not started: location and notifications.
+- Video, and picking more than one photo at a time.
 
 ## License
 

@@ -10,3 +10,17 @@ test "the list of photos comes from the server" {
     on(mut s, .Open("7"), mut cmds)
     assert s.env.path() == "photo/7"
 }
+
+test "the user's own photo comes first, and stays for the next time" {
+    let s = State.new(vein.Env {})
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, .Add(.Library), mut cmds)
+    let answer = s.env.pretend("new", 200, "photo:cat.jpg")
+    on(mut s, .Vein(answer), mut cmds)
+    assert s.own == ["photo:cat.jpg"]
+    let next = State.new(s.env.clone())
+    assert next.own == ["photo:cat.jpg"]
+    on(mut next, .OpenOwn("photo:cat.jpg"), mut cmds)
+    on(mut next, .Remove("photo:cat.jpg"), mut cmds)
+    assert next.own.is_empty() && next.env.depth() == 0 && (next.env.saved("own") ?? "") == "[]"
+}
