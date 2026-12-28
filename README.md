@@ -162,6 +162,25 @@ A server that stays silent for 30 seconds counts as failed. OneVein keeps no coo
 `https` unless you change the files in `platforms/`, and a browser only lets a page read a server that
 [allows it](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). `examples/weather` uses all of it.
 
+## Pictures
+
+```blood
+vein.picture(mut v, s.env, "cat", vein.Picture { from: "https://example.com/cat.jpg", label: "A cat", h: .Fixed(200.0) })
+```
+
+`from` is an address, or the name of a file in your app's `assets` folder, which goes into every build. The
+picture loads by itself, fades in, and stays on the device for the next time if the server allows it. It is
+cut to the size it has on screen, so a large photo doesn't take more memory than a small one.
+
+- `fit` is `Fill`, which cuts off what doesn't fit the box, or `Inside`, which shows all of the picture.
+- `w` and `h` are the size of the box. It fills the space it gets if you leave them out.
+- `radius` makes the corners round.
+- `label` is what a screen reader says. Leave it out for a picture that is only decoration.
+
+JPEG, PNG, WebP and GIF work everywhere, but a GIF doesn't move. A picture that can't be loaded leaves an empty
+box and a note in the log, and is tried again the next time it comes on screen. `examples/photos` is a
+gallery of 100 photos.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -173,6 +192,7 @@ A server that stays silent for 30 seconds counts as failed. OneVein keeps no coo
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
 | `examples/weather/` | The weather in any city, from a public server. |
+| `examples/photos/` | A gallery of 100 photos, from a public server. |
 
 `bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
 
@@ -202,7 +222,9 @@ nothing was compared with Flutter.
 - **Typing:** a field has one line. Android has no @ key in front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
-- Not started: pictures, camera and other phone features, live reload.
+- **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
+  pixels per point.
+- Not started: camera and other phone features, live reload.
 
 ## License
 

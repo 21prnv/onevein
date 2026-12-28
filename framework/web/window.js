@@ -1,6 +1,8 @@
 // Sits between Blood's page code and the app. It adds what Blood's page code has no place for: how fingers
 // move, which `vein.Touch` turns into scrolling, the address bar and back button, which follow the pages of
-// `vein.pages`, and the messages between the app and the browser.
+// `vein.pages`, pictures, and the messages between the app and the browser.
+import { QUAD_OVERLAY } from './abi.js'
+import { decodeHalf } from './render.js'
 import { openWindow as open } from './blood_window.js'
 export * from './blood_window.js'
 
@@ -30,8 +32,13 @@ async function openApp(args) {
   return app
 }
 
+const ROOM = 4096
+
 /// Runs `use` with `bytes` bytes of the app's memory.
 function borrow(app, bytes, use) {
+  // A frame that waits to be painted lies in this memory too, and moves if the memory has to grow. So small
+  // things, which are all that come up during a frame, always use the same place.
+  if (bytes <= ROOM) return use(app.room ??= app.call.blood_alloc(ROOM, 16) >>> 0)
   const at = app.call.blood_alloc(Math.max(bytes, 1), 16) >>> 0
   try { return use(at) } finally { app.call.blood_free(at, Math.max(bytes, 1)) }
 }
@@ -138,6 +145,83 @@ async function ask(app, n, method, url, body, headers) {
   tell(app, answer)
 }
 
+/// The pictures the app wants, by their number. A picture that still loads is `null`.
+const pictures = new Map()
+
+/// Loads a picture and fits it in `w` x `h` points, or cuts it to them. The page paints it itself, so the app
+/// only hears that it is there.
+async function picture(app, n, from, w, h, inside) {
+  const image = new Image()
+  pictures.set(n, null)
+  let got = null
+  try {
+    image.src = /^https?:/.test(from) ? from : new URL('assets/' + from, import.meta.url).href
+    await image.decode()
+    const { naturalWidth: wide, naturalHeight: high } = image
+    const scale = Math.min(devicePixelRatio, 3)
+    const k = (inside ? Math.min : Math.max)(w / wide, h / high)
+    // How much of the picture shows, and how much of the box it takes.
+    const [cutW, cutH] = [Math.min(wide, w / k), Math.min(high, h / k)]
+    const small = Math.min(1, k * scale)
+    const bitmap = await createImageBitmap(image, Math.round((wide - cutW) / 2), Math.round((high - cutH) / 2), Math.round(cutW), Math.round(cutH), {
+      resizeWidth: Math.max(1, Math.round(cutW * small)), resizeHeight: Math.max(1, Math.round(cutH * small)), resizeQuality: 'high',
+    })
+    got = { bitmap, w: cutW * k / w, h: cutH * k / h }
+  } catch (e) { console.warn('OneVein: no picture from', from, e) }
+  if (!pictures.has(n)) { got?.bitmap.close(); return }
+  if (got) pictures.set(n, got)
+  else pictures.delete(n)
+  tell(app, pack('picture', String(n), String(got?.bitmap.width ?? 0), String(got?.bitmap.height ?? 0), ''))
+}
+
+function drop(n) {
+  pictures.get(n)?.bitmap.close()
+  pictures.delete(n)
+}
+
+// Blood's page does not paint pictures yet. It does paint text in the right order between the shapes, and cut
+// to the right shape, so a picture goes along as a line of text with this letter in front, which stands for
+// no writing in any language. `fillText` then paints the picture instead.
+const MARK = '\ue000'
+const paints = []
+const fillText = CanvasRenderingContext2D.prototype.fillText
+CanvasRenderingContext2D.prototype.fillText = function (text, ...at) {
+  const p = typeof text === 'string' && text.startsWith(MARK) ? paints[text.slice(1)] : null
+  if (!p) return fillText.call(this, text, ...at)
+  this.globalAlpha = p.alpha
+  this.drawImage(p.bitmap, p.x, p.y, p.w, p.h)
+}
+
+/// Puts the pictures of a frame in front of its text. An image takes 64 bytes: its place, its clip and its
+/// uv, each four floats, its alpha as four halves, and then its number and its flags. A clip takes 32: its
+/// place and its corners.
+function addPictures(frame) {
+  paints.length = 0
+  if (!frame.imageCount) return
+  const all = new DataView(frame.images.buffer, frame.images.byteOffset, frame.imageCount * 64)
+  const clips = new DataView(frame.clips.buffer, frame.clips.byteOffset, frame.clipCount * 32)
+  const four = (from, at) => [0, 4, 8, 12].map(i => from.getFloat32(at + i, true))
+  const runs = []
+  for (let at = 0; at < all.byteLength; at += 64) {
+    const got = pictures.get(all.getUint32(at + 56, true))
+    if (!got) continue
+    const flags = all.getUint32(at + 60, true)
+    const [x, y, w, h] = four(all, at)
+    const slot = flags & 32 ? (flags >>> 16) * 32 : -1
+    if (slot >= 0 && slot + 32 > clips.byteLength) continue
+    paints.push({
+      bitmap: got.bitmap, alpha: decodeHalf(all.getUint16(at + 48, true)),
+      x: x + w * (1 - got.w) / 2, y: y + h * (1 - got.h) / 2, w: w * got.w, h: h * got.h,
+    })
+    runs.push({
+      x, y, w, h, bounds: slot < 0 ? four(all, at + 16) : four(clips, slot), radii: slot < 0 ? null : four(clips, slot + 16),
+      band: flags >> 8 & 255, overlay: (flags & QUAD_OVERLAY) !== 0,
+      size: 1, scaleY: 1, face: 0, weight: 400, align: 0, ink: '#000', text: MARK + (paints.length - 1),
+    })
+  }
+  frame.runs.unshift(...runs)
+}
+
 /// Does what the app asked for.
 function handle(app, parts) {
   const text = i => new TextDecoder().decode(parts[i])
@@ -146,6 +230,8 @@ function handle(app, parts) {
     for (let i = 5; i + 1 < parts.length; i += 2) headers.push([text(i), text(i + 1)])
     ask(app, text(1), text(2), text(3), parts[4], headers)
   }
+  if (text(0) === 'picture') picture(app, Number(text(1)), text(2), Number(text(3)), Number(text(4)), text(5) === 'inside')
+  if (text(0) === 'unwanted') drop(Number(text(1)))
   if (text(0) === 'stop') asked.get(text(1))?.abort()
   if (text(0) === 'keep') keep(text(1), text(2))
   if (text(0) === 'forget') keep(text(1), null)
@@ -161,14 +247,13 @@ function handle(app, parts) {
 
 /// Picks up what the app asked for since the last step.
 function calls(app) {
-  const room = 4096
   let got = null
-  for (let at = 0, all = 1; at < all; at += room) {
-    borrow(app, room, to => {
-      all = app.call.app_calls(app.handle, at, to, room)
+  for (let at = 0, all = 1; at < all; at += ROOM) {
+    borrow(app, ROOM, to => {
+      all = app.call.app_calls(app.handle, at, to, ROOM)
       if (all === 0) return
       got ??= new Uint8Array(all)
-      got.set(new Uint8Array(app.call.memory.buffer, to, Math.min(room, all - at)), at)
+      got.set(new Uint8Array(app.call.memory.buffer, to, Math.min(ROOM, all - at)), at)
     })
   }
   if (got) for (const parts of unpack(got)) handle(app, parts)
@@ -288,6 +373,7 @@ export async function openWindow(...args) {
     const out = finger && DOWN_MOVE_UP.includes(kind)
       ? step.call(ui, when || now, kind, mods | FINGER, a, b)
       : step.call(ui, now, kind, mods, a, b)
+    addPictures(out)
     follow()
     calls(app)
     prepareFields(app)

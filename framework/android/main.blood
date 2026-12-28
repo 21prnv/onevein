@@ -41,6 +41,8 @@ pub fn open(_snapshot: [u8]) -> u64 needs { Device } {
     first = host.room(Device.first(mut first))
     let _ = Device.first(mut first)
     let h = host.start(.Android, first.view_of())
+    // Blood's renderer for Android has 16 MB for pictures.
+    h.model.env.gallery.room = 16_000_000
     let surface = ui.android.Surface.new<app.Msg>(256, h.model.env.theme())
     std.hot.box_new<Live>(Live { host: move h, surface: move surface })
 }
@@ -76,6 +78,7 @@ fn Live.handle(
 ) -> u32 needs { ui.WindowHost } {
     if kind == EV_MESSAGE {
         s.host.model.env.hear(text)
+        s.host.hang_pictures(handle)
         return s.wants()
     }
     if kind == ui.android.EV_EDGES {
@@ -136,7 +139,7 @@ fn Live.handle(
         s.surface.step(s.host, handle)
         s.place_editor()
         s.surface.show(handle)
-        s.host.focus(mut s.surface.inner.window)
+        s.host.settle(mut s.surface.inner.window)
     }
     s.wants()
 }

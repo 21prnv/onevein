@@ -1,0 +1,215 @@
+/// Pictures from the internet, and from the app's own `assets` folder. The device loads them, cuts them
+/// to the size they have on screen and keeps them while there is room.
+///
+/// `vein.picture` draws a box and leaves the address in it. After every frame, `Gallery` goes through the
+/// boxes on screen and asks the device for the pictures that are missing.
+namespace vein
+
+/// How a picture fits a box of another shape.
+@derive(Copy, Eq, Show)
+pub enum Fit {
+    /// It fills the box, and what does not fit is cut off.
+    Fill
+    /// All of it shows, with empty space beside it.
+    Inside
+}
+
+pub struct Picture {
+    /// An address such as "https://example.com/cat.jpg", or the name of a file in `assets`.
+    from: str
+    /// What it shows, for screen readers. Leave it empty if the picture is only decoration.
+    label: str = ""
+    fit: Fit = .Fill
+    /// How round the corners are.
+    radius: f32 = 0.0
+    w: ui.Sizing = .Fill
+    h: ui.Sizing = .Fill
+}
+
+/// A picture. Until it is there, its box has the colour of a card. Give the box a size of its own,
+/// because the app can not know the size of a picture before it came.
+pub fn picture<Msg>(mut v: ui.View<Msg>, env: Env, key: str, p: Picture) {
+    let paper = if p.fit is .Fill { ui.Color.over_srgb(env.colours().bg, env.colours().text, 0.08) } else { ui.Color.clear() }
+    let box = v.style(ui.Style { bg: .Some(paper), radius: p.radius, clip_children: p.radius > 0.0 })
+    v.stack(key, ui.Box { w: p.w, h: p.h, style: box }) { mut v =>
+        let id = v.scope_id().child("picture").bits
+        let image = env.gallery.find(id, p.from, p.fit)
+        // A picture that comes later fades in.
+        let look = v.style(ui.Style { opacity: if image == 0 { 0.0 } else { 1.0 }, transition: .Curve(motion.SNAP.enter) })
+        v.image_styled("picture", ui.Size { w: 0.0, h: 0.0 }, ui.ImageId { raw: image }, look)
+        let node = v.decl.id.len() - 1
+        v.decl.w[node] = .Fill
+        v.decl.h[node] = .Fill
+        v.decl.text_at[node] = v.decl.bytes.len().to_u32()
+        v.decl.bytes.push_byte(if p.fit is .Fill { FILL } else { INSIDE })
+        v.decl.bytes.push_str(p.from)
+        v.decl.text_len[node] = (p.from.len() + 1).to_u32()
+    }
+    if p.label.is_empty() { v.decorative() } else { v.describe_image(p.label) }
+}
+
+/// What the text of a picture's box starts with. The address follows.
+const FILL: u8 = 70
+const INSIDE: u8 = 73
+
+@derive(Copy, Eq)
+enum Progress { Waiting, Ready, Failed }
+
+/// A picture cut to one size.
+struct Print {
+    n: u32
+    from: str
+    fit: Fit
+    w: u32
+    h: u32
+    stage: Progress = .Waiting
+    /// What the renderer calls it.
+    image: u32 = 0
+    bytes: u64 = 0
+    /// The last frame that had it.
+    turn: u32
+}
+
+/// A box on screen.
+struct Spot {
+    id: u64
+    from: str
+    fit: Fit
+    w: u32
+    h: u32
+    image: u32 = 0
+    turn: u32
+}
+
+/// The pictures of the app.
+pub struct Gallery {
+    prints: Vec<Print> = []
+    spots: Vec<Spot> = []
+    /// How many bytes and how many pictures the platform has room for.
+    room: u64 = 128_000_000
+    places: u64 = 200
+    /// Pictures from the device that the platform still has to give to its renderer.
+    fresh: Vec<Message> = []
+    asked: u32 = 0
+    turn: u32 = 0
+}
+
+/// What the renderer calls the picture for the box `id`. It is 0 if the picture is not there yet.
+fn Gallery.find(g: Gallery, id: u64, from: str, fit: Fit) -> u32 {
+    for s in g.spots { if s.id == id && s.from == from && s.fit == fit && s.image != 0 { return s.image } }
+    // A row that scrolls back in gets its picture at once.
+    for p in g.prints { if p.stage is .Ready && p.fit == fit && p.from == from { return p.image } }
+    0
+}
+
+/// Starts to go through the boxes on screen.
+pub fn Gallery.begin(mut g: Gallery) { g.turn = g.turn.wrapping_add(1) }
+
+/// Takes a box: its number, its text, and its size in points. Returns whether it needs one more frame.
+pub fn Gallery.see(mut g: Gallery, id: u64, text: [u8], w: f32, h: f32, mut calls: Vec<Message>) -> bool {
+    if text.len() < 2 || !(w >= 1.0 && h >= 1.0) { return false }
+    let from = std.text.from_utf8_slice(text[1..text.len()]) catch { _ => return false }
+    let fit: Fit = if text[0] == INSIDE { .Inside } else { .Fill }
+    let (w, h) = (std.f32.round(w).to_u32(), std.f32.round(h).to_u32())
+    let i = g.spots.len()
+    for k in 0..g.spots.len() { if g.spots[k].id == id { i = k } }
+    let new = i == g.spots.len()
+    if new { g.spots.push(Spot { id, from: from.clone(), fit, w, h, turn: g.turn }) }
+    if g.spots[i].from != from || g.spots[i].fit != fit {
+        g.spots[i] = Spot { id, from: from.clone(), fit, w, h, turn: g.turn }
+        new = true
+    }
+    let still = g.spots[i].w == w && g.spots[i].h == h
+    g.spots[i].w = w
+    g.spots[i].h = h
+    g.spots[i].turn = g.turn
+    let was = g.spots[i].image
+    for k in 0..g.prints.len() {
+        if g.prints[k].w != w || g.prints[k].h != h || g.prints[k].fit != fit || g.prints[k].from != from { continue }
+        g.prints[k].turn = g.turn
+        g.spots[i].image = if g.prints[k].stage is .Ready { g.prints[k].image } else { g.like(from, fit, w, h) }
+        return g.spots[i].image != was
+    }
+    // While a window changes its size, the old picture is stretched, and the new one comes at the end.
+    if !still { return true }
+    g.asked += 1
+    g.prints.push(Print { n: g.asked, from: from.clone(), fit, w, h, turn: g.turn })
+    let m = Message.new("picture")
+    m.add("${g.asked}")
+    m.add(from)
+    m.add("$w")
+    m.add("$h")
+    m.add(if fit is .Inside { "inside" } else { "fill" })
+    calls.push(move m)
+    g.spots[i].image = g.like(from, fit, w, h)
+    g.spots[i].image != was
+}
+
+/// The same picture in another size of nearly the same shape, to show until the right one is there.
+fn Gallery.like(mut g: Gallery, from: str, fit: Fit, w: u32, h: u32) -> u32 {
+    let shape = w.to_f32() / h.to_f32()
+    for k in 0..g.prints.len() {
+        if !(g.prints[k].stage is .Ready) || g.prints[k].fit != fit || g.prints[k].from != from { continue }
+        let other = g.prints[k].w.to_f32() / g.prints[k].h.to_f32()
+        if (other / shape - 1.0).abs() > 0.05 { continue }
+        g.prints[k].turn = g.turn
+        return g.prints[k].image
+    }
+    0
+}
+
+/// Ends it. Boxes that are gone are forgotten, and nobody waits for their pictures any more.
+pub fn Gallery.end(mut g: Gallery, mut calls: Vec<Message>) {
+    let i: u64 = 0
+    while i < g.spots.len() {
+        if g.spots[i].turn == g.turn { i += 1; continue }
+        let _ = g.spots.remove(i) catch { _ => return }
+    }
+    i = 0
+    while i < g.prints.len() {
+        if g.prints[i].turn == g.turn || g.prints[i].stage is .Ready { i += 1; continue }
+        if g.prints[i].stage is .Waiting { calls.push(unwanted(g.prints[i].n)) }
+        let _ = g.prints.remove(i) catch { _ => return }
+    }
+}
+
+fn unwanted(n: u32) -> Message {
+    let m = Message.new("unwanted")
+    m.add("$n")
+    m
+}
+
+/// Whether the app still waits for picture `n`.
+pub fn Gallery.waits(g: Gallery, n: u32) -> bool { g.prints.any(|p| p.n == n && p.stage is .Waiting) }
+
+/// Picture `n` is there: the renderer calls it `image`, and it takes `bytes`. An `image` of 0 means that it
+/// could not be loaded.
+pub fn Gallery.arrive(mut g: Gallery, n: u32, image: u32, bytes: u64) {
+    for k in 0..g.prints.len() {
+        if g.prints[k].n != n { continue }
+        g.prints[k].stage = if image == 0 { .Failed } else { .Ready }
+        g.prints[k].image = image
+        g.prints[k].bytes = bytes
+    }
+}
+
+/// Makes room for `more` bytes: takes out what was off screen the longest, and returns what the renderer
+/// called it. What is on screen stays.
+pub fn Gallery.make_room(mut g: Gallery, more: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    loop {
+        let (sum, count): (u64, u64) = (more, if more > 0 { 1 } else { 0 })
+        let oldest = g.prints.len()
+        for k in 0..g.prints.len() {
+            if !(g.prints[k].stage is .Ready) { continue }
+            sum += g.prints[k].bytes
+            count += 1
+            if g.prints[k].turn == g.turn { continue }
+            if oldest == g.prints.len() || g.prints[k].turn < g.prints[oldest].turn { oldest = k }
+        }
+        if (sum <= g.room && count <= g.places) || oldest == g.prints.len() { return out }
+        let gone = g.prints.remove(oldest) catch { _ => return out }
+        for k in 0..g.spots.len() { if g.spots[k].image == gone.image { g.spots[k].image = 0 } }
+        out.push(gone.image)
+    }
+}

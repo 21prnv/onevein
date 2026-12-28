@@ -1,0 +1,48 @@
+namespace host
+
+/// Tells the gallery which pictures are on screen, and how big. `vein.picture` left the address in the
+/// text of each box.
+fn Host.watch_pictures(mut h: Host, w: ui.Scene<app.Msg>) {
+    h.model.env.gallery.begin()
+    let again = false
+    for box in w.slab.v.decl.images {
+        let node = box.node.to_u64()
+        if node >= w.slab.shown.laid.len() || node >= w.slab.v.decl.text_at.len() { continue }
+        let at = w.slab.v.decl.text_at[node].to_u64()
+        let end = at + w.slab.v.decl.text_len[node].to_u64()
+        let size = w.slab.shown.laid[node]
+        let text = w.slab.v.decl.bytes.view_of()[at..end]
+        if h.model.env.gallery.see(w.slab.v.decl.id[node].bits, text, size.w, size.h, mut h.model.env.calls) { again = true }
+    }
+    h.model.env.gallery.end(mut h.model.env.calls)
+    if again { h.model.env.stir = true }
+}
+
+/// Gives the pictures that came from the device to the renderer of `window`.
+pub fn Host.hang_pictures(mut h: Host, window: u64) needs { ui.WindowHost } {
+    for m in std.mem.replace(mut h.model.env.gallery.fresh, []) {
+        let n = m.number(1)
+        if !h.model.env.gallery.waits(n) { continue }
+        let (wide, high) = (m.number(2).to_u64(), m.number(3).to_u64())
+        let bytes = wide * high * 4
+        let image: u32 = 0
+        if bytes > 0 && m.parts.len() > 4 && m.parts[4].len() == bytes {
+            for old in h.model.env.gallery.make_room(bytes) { let _ = ui.WindowHost.release_image(window, old.to_u64()) }
+            image = ui.WindowHost.image(window, 0, m.parts[4].view_of(), wide, high).to_u32()
+        }
+        h.model.env.gallery.arrive(n, image, bytes)
+    }
+}
+
+/// The same for a platform that paints the pictures itself, and knows them by their number.
+pub fn Host.name_pictures(mut h: Host) {
+    for m in std.mem.replace(mut h.model.env.gallery.fresh, []) {
+        let (n, wide, high) = (m.number(1), m.number(2).to_u64(), m.number(3).to_u64())
+        h.model.env.gallery.arrive(n, if wide == 0 { 0 } else { n }, wide * high * 4)
+    }
+    for old in h.model.env.gallery.make_room(0) {
+        let m = vein.Message.new("unwanted")
+        m.add("$old")
+        h.model.env.calls.push(move m)
+    }
+}

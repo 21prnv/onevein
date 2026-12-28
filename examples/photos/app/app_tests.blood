@@ -1,0 +1,12 @@
+namespace app
+
+test "the list of photos comes from the server" {
+    let s = State.new(vein.Env {})
+    assert s.env.load("photos") is .Waiting && s.photos.is_empty()
+    let answer = s.env.pretend("photos", 200, "[{\"id\":\"7\",\"author\":\"Ada\",\"width\":300,\"height\":200,\"url\":\"\"}]")
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, .Vein(answer), mut cmds)
+    assert s.photos.len() == 1 && s.photos[0].author == "Ada" && thumb(s.photos[0]).contains("/7/")
+    on(mut s, .Open("7"), mut cmds)
+    assert s.env.path() == "photo/7"
+}

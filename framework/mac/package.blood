@@ -14,7 +14,7 @@ Package {
         macos: Link {
             c_sources: ["device.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation"]
+            frameworks: ["AppKit", "Foundation", "CoreGraphics", "ImageIO"]
         }
     }
 }

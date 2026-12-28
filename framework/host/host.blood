@@ -158,3 +158,9 @@ pub fn Host.after(mut h: Host, ev: ui.engine.HostEvent, changed: bool) {
 
 /// Whether the platform has to keep asking for frames.
 pub fn Host.busy(h: Host) -> bool { h.queue.waiting() || h.touch.gliding || h.model.env.moving() }
+
+/// Runs after every frame.
+pub fn Host.settle(mut h: Host, mut w: ui.Scene<app.Msg>) {
+    h.focus(mut w)
+    h.watch_pictures(w)
+}

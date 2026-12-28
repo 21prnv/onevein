@@ -4,11 +4,16 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ImageDecoder;
 import android.net.ConnectivityManager;
+import android.net.http.HttpResponseCache;
 import android.os.Build;
 import android.util.Log;
 import android.view.WindowInsetsController;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -20,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,6 +95,8 @@ final class Device {
             case "forget": store().edit().remove(text(parts, 1)).apply(); break;
             case "ask": ask(parts); break;
             case "stop": stop(text(parts, 1)); break;
+            case "picture": picture(parts); break;
+            case "unwanted": wanted.remove(text(parts, 1)); break;
             default: break;
         }
     }
@@ -142,6 +150,93 @@ final class Device {
     private static void stop(String n) {
         HttpURLConnection line = asked.remove(n);
         if (line != null) workers.execute(line::disconnect);
+    }
+
+    /** Blood's renderer has 16 MB for pictures, so on a very sharp screen they get two pixels per point. */
+    private static final float SHARPEST = 2;
+
+    /** The numbers of the pictures the app still waits for. */
+    private static final Set<String> wanted = ConcurrentHashMap.newKeySet();
+    private static final ExecutorService painters = Executors.newFixedThreadPool(6);
+
+    /**
+     * Loads a picture for the app. Its parts are its number, where it comes from, its size in points and how
+     * it fits.
+     */
+    private static void picture(List<byte[]> parts) {
+        String n = text(parts, 1);
+        String from = text(parts, 2);
+        float scale = Math.min(activity.getResources().getDisplayMetrics().density, SHARPEST);
+        int w = (int) Math.ceil(Integer.parseInt(text(parts, 3)) * scale);
+        int h = (int) Math.ceil(Integer.parseInt(text(parts, 4)) * scale);
+        boolean inside = text(parts, 5).equals("inside");
+        wanted.add(n);
+        painters.execute(() -> {
+            // It may have left the screen while it waited for its turn.
+            if (!wanted.contains(n)) return;
+            byte[] answer;
+            try {
+                Bitmap cut = cut(from.matches("https?://.*") ? download(from) : all(activity.getAssets().open(from)), w, h, inside);
+                answer = pack("picture", n, String.valueOf(cut.getWidth()), String.valueOf(cut.getHeight()), pixels(cut));
+                cut.recycle();
+            } catch (IOException | RuntimeException e) {
+                Log.w("OneVein", "No picture from " + from, e);
+                answer = pack("picture", n, "0", "0", "");
+            }
+            if (wanted.remove(n)) send(answer);
+        });
+    }
+
+    /** Pictures stay on the phone for as long as the server says, up to 200 MB. */
+    private static byte[] download(String url) throws IOException {
+        synchronized (wanted) {
+            if (HttpResponseCache.getInstalled() == null) HttpResponseCache.install(new File(activity.getCacheDir(), "pictures"), 200L << 20);
+        }
+        HttpURLConnection line = (HttpURLConnection) new URL(url).openConnection();
+        line.setConnectTimeout(PATIENCE);
+        line.setReadTimeout(PATIENCE);
+        int status = line.getResponseCode();
+        if (status < 200 || status > 299) throw new IOException("The server answered " + status);
+        return all(line.getInputStream());
+    }
+
+    /** Decodes a picture and fits it in w x h pixels, or cuts it to them. A smaller picture keeps its size. */
+    private static Bitmap cut(byte[] file, int w, int h, boolean inside) throws IOException {
+        float[] stretch = {1};
+        Bitmap small = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(file)), (decoder, about, source) -> {
+            int wide = about.getSize().getWidth();
+            int high = about.getSize().getHeight();
+            float k = inside ? Math.min((float) w / wide, (float) h / high) : Math.max((float) w / wide, (float) h / high);
+            // The renderer stretches a picture that is too small.
+            stretch[0] = Math.max(1, k);
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            if (k < 1) decoder.setTargetSize(Math.max(1, Math.round(wide * k)), Math.max(1, Math.round(high * k)));
+        });
+        int wide = Math.max(1, Math.round(w / stretch[0]));
+        int high = Math.max(1, Math.round(h / stretch[0]));
+        Bitmap out = Bitmap.createBitmap(wide, high, Bitmap.Config.ARGB_8888);
+        out.setHasAlpha(inside || small.hasAlpha());
+        new Canvas(out).drawBitmap(small, (wide - small.getWidth()) / 2f, (high - small.getHeight()) / 2f, null);
+        small.recycle();
+        return out;
+    }
+
+    /** Red, green, blue and alpha of every pixel. The colours are not dimmed by their alpha. */
+    private static byte[] pixels(Bitmap from) {
+        byte[] out = new byte[from.getWidth() * from.getHeight() * 4];
+        if (!from.hasAlpha()) {
+            from.copyPixelsToBuffer(ByteBuffer.wrap(out));
+            return out;
+        }
+        int[] all = new int[from.getWidth() * from.getHeight()];
+        from.getPixels(all, 0, from.getWidth(), 0, 0, from.getWidth(), from.getHeight());
+        for (int i = 0, at = 0; i < all.length; i++) {
+            out[at++] = (byte) (all[i] >> 16);
+            out[at++] = (byte) (all[i] >> 8);
+            out[at++] = (byte) all[i];
+            out[at++] = (byte) (all[i] >> 24);
+        }
+        return out;
     }
 
     private static boolean online() {

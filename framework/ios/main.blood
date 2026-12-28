@@ -50,6 +50,7 @@ pub fn event(
         news = host.room(size)
         let _ = Device.next(mut news)
         s.host.model.env.hear(news.view_of())
+        s.host.hang_pictures(handle)
     }
     if kind == EV_EDGES {
         s.host.model.env.top = a.to_f32() / 16.0
@@ -71,7 +72,7 @@ pub fn event(
     if kind != ui.engine.EV_MOVE {
         s.surface.shell.core.theme = s.host.model.env.theme()
         s.surface.frame_with(s.host.model, handle, app.draw)
-        s.host.focus(mut s.surface.window)
+        s.host.settle(mut s.surface.window)
     }
     let calls = s.host.calls()
     if calls.len() > 0 { Device.call(calls.view_of()) }
