@@ -1,8 +1,8 @@
 # Third-party notices
 
-OneVein uses [Blood](https://github.com/anomalyco/blood) and its `ui` library. The Mac window loop in
-`platforms/mac/main.blood` and the exported functions in `platforms/web/main.blood` started from code in
-Blood's `pkg/ui`. Blood is under this license:
+OneVein uses [Blood](https://github.com/anomalyco/blood) and its `ui` library. The window loop in
+`framework/mac/main.blood`, the exported functions in `framework/web/main.blood` and all of
+`framework/ios/OneVeinController.m` started from code in Blood's `pkg/ui`. Blood is under this license:
 
 ```
 MIT License

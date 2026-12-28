@@ -1,0 +1,114 @@
+namespace vein
+
+/// How quickly a list swings back from past its end, as Apple's does.
+const SWING: f32 = 10.0
+
+/// Where one list is scrolled.
+@derive(Copy, Eq, Show)
+pub struct Scroll {
+    id: u64 = 0
+    /// How far the content has moved up. Below 0 or over `most`, it hangs past its end.
+    offset: f32 = 0.0
+    /// The furthest the content can rest.
+    most: f32 = 0.0
+    /// How much of the content shows at once.
+    view: f32 = 0.0
+    /// The content is on its way back from past its end, at `speed` points a second.
+    back: bool = false
+    speed: f32 = 0.0
+    /// This glide already reached the end, so what is left of it does nothing.
+    spent: bool = false
+}
+
+/// What moves the content.
+@derive(Copy, Eq, Show)
+pub enum Hold { Free, Finger, Glide }
+
+/// Moves the content by `dy`. `speed` is how fast that is, in points a second.
+pub fn Scroll.move_by(mut s: Scroll, dy: f32, hold: Hold, speed: f32) {
+    match hold {
+        .Free => { s.back = false; s.spent = false; s.offset = ui.engine.clamp(s.offset + dy, s.most) }
+        // Past the end the content follows less and less.
+        .Finger => {
+            s.back = false
+            s.spent = false
+            s.offset = ui.engine.band(ui.engine.unband(s.offset, s.most, s.view) + dy, s.most, s.view)
+        }
+        .Glide => {
+            if s.back || s.spent { return }
+            let past = s.offset - ui.engine.clamp(s.offset, s.most)
+            let next = s.offset + dy
+            if past * dy < 0.0 { s.offset = next; return }
+            if past == 0.0 { s.offset = ui.engine.clamp(next, s.most) }
+            if next != s.offset { s.back = true; s.spent = true; s.speed = speed }
+        }
+    }
+}
+
+/// The finger let go. Content past its end starts back.
+fn Scroll.let_go(mut s: Scroll) {
+    if !s.back && s.offset != ui.engine.clamp(s.offset, s.most) { s.back = true; s.speed = 0.0 }
+}
+
+/// Moves content that hangs past its end `t` seconds closer, as a spring that does not overshoot.
+fn Scroll.swing(mut s: Scroll, t: f32) {
+    let rest = ui.engine.clamp(s.offset, s.most)
+    let x = s.offset - rest
+    let pull = s.speed + SWING * x
+    let fade = std.f32.exp(-SWING * t)
+    let next = (x + pull * t) * fade
+    s.speed = (s.speed - SWING * pull * t) * fade
+    s.offset = rest + next
+    let inside = x != 0.0 && next * x <= 0.0
+    if inside || (next.abs() < 0.3 && s.speed.abs() < 10.0) { s.offset = rest; s.back = false }
+}
+
+/// The rows to draw of a list with `count` rows, each `row` points tall, that is scrolled by `offset`
+/// and shows `view` points.
+pub fn rows(count: u64, row: f32, offset: f32, view: f32) -> ui.ListAt {
+    let anchor = std.num.min((offset / row).to_u64(), if count > 0 { count - 1 } else { 0 })
+    let last = (std.num.max(offset + view, 0.0) / row).to_u64() + 3
+    ui.ListAt {
+        first: if anchor > 2 { anchor - 2 } else { 0 }
+        end: std.num.min(last, count)
+        anchor, count
+        top: anchor.to_f32() * row - offset
+        sticky: .None
+    }
+}
+
+/// A list that scrolls. Only the rows on screen are drawn, so it can have any number of them.
+///
+/// `key` names the list for `Env.offset` and `Env.scroll_to`. Every row is `row` points tall, and
+/// `draw` draws row `i` as one container of that height.
+///
+/// ```blood
+/// vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, i => task(s, i, mut v) }
+/// ```
+pub fn list<Msg>(
+    mut v: ui.View<Msg>, env: Env, key: str, count: u64, row: f32,
+    send: |Event| -> Msg, draw: |mut ui.View<Msg>, u64| -> (),
+) {
+    let id = ui.key(key).bits
+    let s = env.scroll(id)
+    let tall = count.to_f32() * row
+    // The rows may have become fewer since the last scroll.
+    let offset = if s.back || env.finger { s.offset } else { ui.engine.clamp(s.offset, tall - s.view) }
+    let at = rows(count, row, offset, v.height())
+    v.col(key, ui.Box { h: .Fill }) { mut v =>
+        v.list("rows", ui.Box { h: .Fill }, at) { mut v => for i in at.first..at.end { draw(mut v, i) } }
+    }
+    v.on_input(|move e| {
+        match e.kind {
+            .Wheel { dy, .. } => {
+                let view = e.rect.h
+                let most = std.num.max(tall - view, 0.0)
+                // At its end, the list leaves the scroll to whatever it sits in.
+                let stuck = dy == 0.0 || (dy < 0.0 && offset <= 0.0) || (dy > 0.0 && offset >= most)
+                let hold = env.hold()
+                if hold == .Free && stuck { .Pass } else if hold == .Glide && (s.back || s.spent) { .Take } else { .Send(send(.Scroll { id, dy, view, most })) }
+            }
+            _ => .Pass
+        }
+    })
+}

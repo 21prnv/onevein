@@ -4,9 +4,8 @@ namespace android
 extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view"; }
 
 struct Live {
-    model: app.State
+    host: host.Host
     surface: ui.android.Surface<app.Msg>
-    wheel: vein.Wheel = vein.Wheel {}
     /// The last scroll changed nothing, so the list is at its end.
     at_end: bool = false
 }
@@ -16,9 +15,9 @@ pub fn load(vm: u64, _reserved: u64) -> i32 needs { Bridge } { Bridge.register(v
 
 @export("blood_android_open")
 pub fn open(_snapshot: [u8]) -> u64 {
-    let model = app.State.new()
-    let surface = ui.android.Surface.new<app.Msg>(256, app.theme(model))
-    std.hot.box_new<Live>(Live { model: move model, surface: move surface })
+    let h = host.start(.Android)
+    let surface = ui.android.Surface.new<app.Msg>(256, app.theme(h.model))
+    std.hot.box_new<Live>(Live { host: move h, surface: move surface })
 }
 
 @export("blood_android_close")
@@ -26,11 +25,6 @@ pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Live>(handle) }
 
 @export("blood_android_snapshot")
 pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
-
-fn on(mut s: app.State, move msg: app.Msg, move cmds: ui.Cmds<app.Msg>) -> ui.Cmds<app.Msg> {
-    app.on(mut s, move msg, mut cmds)
-    move cmds
-}
 
 @export("blood_android_event")
 pub fn event(
@@ -40,27 +34,25 @@ pub fn event(
     defer { std.hot.box_put<Live>(handle, move s) }
     if kind == ui.android.EV_EDGES {
         if ui.android.Edges.decode(text) is .Some(edges) {
-            s.model.top = edges.combined().top
+            s.host.model.env.top = edges.combined().top
             s.surface.inner.window.invalidate()
         }
         return s.surface.requests(0, false)
     }
     s.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
-    let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+    for ev in s.host.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, false) {
+        s.host.before(ev, mut s.surface.inner.window)
+        ui.android.route_with(mut s.surface.inner.window, mut s.host.model, ev, app.draw, host.on)
+        if ev.kind == ui.engine.EV_SCROLL { s.at_end = !s.surface.inner.window.wants_frame() }
+    }
     if kind == ui.engine.EV_SCROLL {
-        s.wheel.add(ev)
         // Asking for a frame also keeps the glide going, so stop asking at the end of the list.
-        let gliding = (mods >> 19) & 7 != 0
+        let gliding = !(ui.engine.wheel_momentum_phase(mods) is .None)
         return if gliding && s.at_end { 0 } else { s.surface.requests(0, false) | ui.android.REQ_WANTS_FRAME }
     }
-    if s.wheel.take(now_ns) is .Some(scroll) {
-        ui.android.route_with(mut s.surface.inner.window, mut s.model, scroll, app.draw, on)
-        s.at_end = !s.surface.inner.window.wants_frame()
-    }
-    ui.android.route_with(mut s.surface.inner.window, mut s.model, ev, app.draw, on)
     if kind == ui.engine.EV_TICK {
-        s.surface.inner.shell.core.theme = app.theme(s.model)
-        s.surface.frame_with(s.model, handle, app.draw)
+        s.surface.inner.shell.core.theme = app.theme(s.host.model)
+        s.surface.frame_with(s.host.model, handle, app.draw)
     }
-    s.surface.requests(0, false)
+    s.surface.requests(0, false) | if s.host.busy() { ui.android.REQ_WANTS_FRAME } else { 0 }
 }

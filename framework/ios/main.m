@@ -1,5 +1,5 @@
 // Opens one full-screen view that runs the app.
-#import "BloodViewController.h"
+#import "OneVeinController.h"
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic) UIWindow *window;
@@ -10,7 +10,7 @@
     NSURL *files = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController =
-        [[BloodViewController alloc] initWithSnapshotURL:[files URLByAppendingPathComponent:@"state"]];
+        [[OneVeinController alloc] initWithSnapshotURL:[files URLByAppendingPathComponent:@"state"]];
     self.window.rootViewController.view.backgroundColor = [UIColor colorWithRed:0.067 green:0.067 blue:0.075 alpha:1];
     [self.window makeKeyAndVisible];
     return YES;

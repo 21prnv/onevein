@@ -1,0 +1,10 @@
+/// The part that is the same on every platform: it sits between the platform's window and your app.
+Package {
+    name: "host"
+    caps: []
+    deps: [
+        Dep { name: "app" },
+        Dep { name: "vein" },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

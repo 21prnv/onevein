@@ -1,0 +1,173 @@
+namespace vein
+
+/// Added to an event's `mods` by a platform when the pointer is a finger. The other bits are taken.
+pub const FINGER: u32 = 0x4000_0000
+
+/// How far a finger moves before a press becomes a scroll, in sixteenths of a point.
+const SLOP: f32 = 128.0
+/// How much speed is left after each millisecond of gliding, as on the iPhone.
+const DRAG: f32 = 0.998
+/// The slowest glide, in points a second.
+const SLOWEST: f32 = 12.0
+/// The fastest glide, as on Android. It also covers a phone that reports touches late and all at once.
+const FASTEST: f32 = 8000.0
+/// Only this last part of a swipe sets the speed of the glide, in nanoseconds.
+const RECENT: u64 = 80_000_000
+
+@derive(Copy, Eq, Show)
+enum Stage {
+    Up
+    /// Down, and it could still be a tap. `quiet` means it only stopped a glide, so it is not one.
+    Down { quiet: bool }
+    Scroll
+}
+
+@derive(Copy)
+struct Step { x: i32, y: i32, t_ns: u64 }
+
+/// Turns what a finger does into the taps and scrolls the app gets, with a glide after a swipe.
+/// Android has its own, so this is for the iPhone and the web.
+pub struct Touch {
+    stage: Stage = .Up
+    x: i32 = 0
+    y: i32 = 0
+    path: Vec<Step> = []
+    /// The speed of the glide, in points a second.
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    gliding: bool = false
+    now_ns: u64 = 0
+    /// When Android last cut its own glide short, and whether the finger down now did that.
+    cut_ns: u64 = 0
+    cut: bool = false
+}
+
+fn scroll(phase: ui.ScrollPhase, glide: ui.ScrollPhase, x: f32, y: f32, t_ns: u64) -> ui.engine.HostEvent {
+    let mods = ui.engine.pack_wheel_mods(ui.Mods {}, phase, glide, true)
+    ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a: std.f32.round(x).to_i32(), b: std.f32.round(y).to_i32(), t_ns }
+}
+
+/// Puts the pointer at `x`, `y` without a press, so the next scroll goes to what is there.
+fn point(x: i32, y: i32, t_ns: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_MOVE, mods: 0, a: x, b: y, t_ns }
+}
+
+/// Takes the pointer off the screen.
+fn away(t_ns: u64) -> ui.engine.HostEvent { point(-16, -16, t_ns) }
+
+/// For a platform that glides by itself. A press that stops its glide is not a tap.
+fn Touch.pass(mut t: Touch, ev: ui.engine.HostEvent) -> Vec<ui.engine.HostEvent> {
+    if ev.kind == ui.engine.EV_SCROLL && ui.engine.wheel_momentum_phase(ev.mods) is .Cancelled { t.cut_ns = ev.t_ns }
+    if ev.kind == ui.engine.EV_DOWN {
+        // The view cuts the glide and sends the press with the same time.
+        t.cut = t.cut_ns != 0 && t.cut_ns == ev.t_ns
+        if t.cut { return [point(ev.a, ev.b, ev.t_ns)] }
+    }
+    if ev.kind == ui.engine.EV_UP && t.cut {
+        t.cut = false
+        return [away(ev.t_ns)]
+    }
+    [ev]
+}
+
+/// The events the app should get for `ev`. `held` means a control, such as a slider, follows the finger.
+pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
+    if ev.kind == ui.engine.EV_TICK {
+        if !t.gliding { return [ev] }
+        return [t.glide(ev.t_ns), ev]
+    }
+    let ends = ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_RESIZE
+    if !ends && ev.mods & FINGER == 0 { return t.pass(ev) }
+    let plain = ui.engine.HostEvent { mods: ev.mods & ~FINGER, ..ev }
+    if ends {
+        let was = t.stage
+        let glided = t.gliding
+        t.stage = .Up
+        t.gliding = false
+        return if was is .Scroll { [scroll(.Cancelled, .None, 0.0, 0.0, ev.t_ns), plain] }
+            else if glided { [scroll(.None, .Cancelled, 0.0, 0.0, ev.t_ns), plain] }
+            else { [plain] }
+    }
+    match ev.kind {
+        ui.engine.EV_DOWN => {
+            let quiet = t.gliding
+            t.gliding = false
+            t.stage = .Down { quiet }
+            t.x = ev.a
+            t.y = ev.b
+            t.path.clear()
+            t.path.push(Step { x: ev.a, y: ev.b, t_ns: ev.t_ns })
+            if quiet { [scroll(.None, .Ended, 0.0, 0.0, ev.t_ns), point(ev.a, ev.b, ev.t_ns)] } else { [plain] }
+        }
+        ui.engine.EV_MOVE => t.moved(plain, held)
+        ui.engine.EV_UP => {
+            let was = t.stage
+            t.stage = .Up
+            match was {
+                .Scroll => t.let_go(ev.t_ns)
+                .Down { quiet: true } => [away(ev.t_ns)]
+                _ => [plain]
+            }
+        }
+        _ => [plain]
+    }
+}
+
+fn Touch.moved(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
+    t.path.push(Step { x: ev.a, y: ev.b, t_ns: ev.t_ns })
+    let (dx, dy) = ((ev.a - t.x).to_f32(), (ev.b - t.y).to_f32())
+    match t.stage {
+        .Up => [ev]
+        .Scroll => {
+            t.x = ev.a
+            t.y = ev.b
+            [scroll(.Changed, .None, dx, dy, ev.t_ns)]
+        }
+        .Down { quiet } => {
+            if held { return [ev] }
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            if far <= SLOP { return [] }
+            t.stage = .Scroll
+            t.x = ev.a
+            t.y = ev.b
+            // Leave the slop out, so the content does not jump when it starts to move.
+            let part = 1.0 - SLOP / far
+            let first = scroll(.Began, .None, dx * part, dy * part, ev.t_ns)
+            if quiet { [first] } else { [ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a: 0, b: 0, t_ns: ev.t_ns }, first] }
+        }
+    }
+}
+
+/// Ends a scroll, with a glide if the finger was still moving.
+fn Touch.let_go(mut t: Touch, now_ns: u64) -> Vec<ui.engine.HostEvent> {
+    let recent = [p for p in t.path if p.t_ns + RECENT >= now_ns]
+    let end = scroll(.Ended, .None, 0.0, 0.0, now_ns)
+    if recent.len() < 2 { return [end] }
+    let (a, b) = (recent[0], recent[recent.len() - 1])
+    if b.t_ns <= a.t_ns { return [end] }
+    let seconds = (b.t_ns - a.t_ns).to_f32() / 1_000_000_000.0
+    t.vx = ((b.x - a.x).to_f32() / 16.0 / seconds).clamp(-FASTEST, FASTEST)
+    t.vy = ((b.y - a.y).to_f32() / 16.0 / seconds).clamp(-FASTEST, FASTEST)
+    if t.vx.abs() < 60.0 && t.vy.abs() < 60.0 { return [end] }
+    t.gliding = true
+    t.now_ns = now_ns
+    // One event with both parts, so a list past its end knows to wait for the glide.
+    [scroll(.Ended, .Began, 0.0, 0.0, now_ns)]
+}
+
+/// The next part of the glide.
+fn Touch.glide(mut t: Touch, now_ns: u64) -> ui.engine.HostEvent {
+    let ms = if now_ns > t.now_ns { std.num.min((now_ns - t.now_ns).to_f32() / 1_000_000.0, 64.0) } else { 0.0 }
+    t.now_ns = now_ns
+    let left = std.f32.exp(ms * std.f32.ln(DRAG))
+    // The distance covered while the speed falls to `left` of what it was.
+    let run = (left - 1.0) / std.f32.ln(DRAG) / 1000.0
+    let (x, y) = (t.vx * run * 16.0, t.vy * run * 16.0)
+    t.vx *= left
+    t.vy *= left
+    if t.vx.abs() < SLOWEST && t.vy.abs() < SLOWEST { t.gliding = false }
+    scroll(.None, if t.gliding { .Changed } else { .Ended }, x, y, now_ns)
+}
+
+/// Ends the glide, because nothing on screen can move any further.
+pub fn Touch.stop(mut t: Touch) { t.gliding = false }

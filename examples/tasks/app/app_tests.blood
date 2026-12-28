@@ -32,15 +32,14 @@ test "scrolling moves the list and stops at both ends" {
     let sh = ui.FakeShell {}
     step(mut s, mut w, mut sh)
     send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: 500.0 })
-    assert s.offset == 500.0
-    // `ui` drops a scroll if the row under the pointer left the list since the last frame.
+    assert s.env.offset("tasks") == 500.0
     step(mut s, mut w, mut sh)
     send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: 100000000.0 })
-    let most = s.offset
+    let most = s.env.offset("tasks")
     assert most > ROW * (COUNT - 20).to_f32() && most < ROW * COUNT.to_f32()
     step(mut s, mut w, mut sh)
     send(mut s, mut w, .Wheel { x: 200.0, y: 400.0, dy: -100000000.0 })
-    assert s.offset == 0.0
+    assert s.env.offset("tasks") == 0.0
 }
 
 test "filters show the right tasks" {
@@ -52,10 +51,4 @@ test "filters show the right tasks" {
     assert s.rows.len() == s.finished && s.rows[1] == 6
     on(mut s, .Show(1), mut c)
     assert s.rows.len() == COUNT - s.finished
-}
-
-test "only the rows on screen are built" {
-    let at = window(COUNT, 280_000.0, H)
-    assert at.first == 4998 && at.anchor == 5000 && at.end - at.first < 20
-    assert window(3, 0.0, H).end == 3
 }

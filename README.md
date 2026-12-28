@@ -51,8 +51,21 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 | `.onevein/` | The framework itself. `onevein` puts it here and keeps it up to date, so Git ignores it. |
 | `build/` | The finished apps. |
 
-`app/app.blood` must have `State` (with a `top` field), `Msg`, `State.new`, `theme`, `draw` and `on`.
-The starter app shows all of them.
+`app/app.blood` must have `State` (with an `env` field), `Msg` (with a `Vein` case), `State.new`, `theme`,
+`draw` and `on`. The starter app shows all of them.
+
+## Lists
+
+`vein.list` draws a list of any length and scrolls it the way each platform does. On the iPhone and Mac
+it hangs past its end and swings back. On Android and the web it stops. Only the rows on screen are drawn.
+
+```blood
+vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, i =>
+    v.text("name", s.tasks[i].name)
+}
+```
+
+`s.env.offset("tasks")` tells how far it is scrolled, and `s.env.scroll_to("tasks", 0.0)` moves it.
 
 ## What is in this folder
 
@@ -60,6 +73,7 @@ The starter app shows all of them.
 | --- | --- |
 | `cli/` | The `onevein` command, written in Blood. |
 | `framework/vein/` | What the framework gives your app. |
+| `framework/host/` | What the four platforms share: the running app and its input. |
 | `framework/mac`, `web`, `ios`, `android` | The code that runs an app on each platform. |
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
@@ -86,12 +100,10 @@ nothing was compared with Flutter.
 - **Stores:** builds are for testing. iPhone builds run only in the simulator, and Android builds are
   signed with Android Studio's test key.
 - **App icons:** every app has the platform's blank icon.
-- **iPhone:** the list stops when the finger lifts. `ui` has no glide there yet.
-- **Web:** a finger can't scroll the list on a phone's browser. Text width is estimated, not measured, so
-  give big text a full-width box, as the starter app does.
+- **Lists:** every row has the same height.
+- **Web:** text width is estimated, not measured, so give big text a full-width box, as the starter app
+  does. Finger scrolling was tried with simulated touches, not on a real phone.
 - **Android:** the status bar icons stay white on the light theme.
-- **Mac:** `ui` drops a scroll if the list moved more than about a screen since the last frame. Android had
-  the same problem, and `framework/vein/wheel.blood` fixes it there.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - Not started: more than one page, text entry, saved data, camera and other phone features, live reload.

@@ -1,0 +1,63 @@
+namespace vein
+
+const FRAME: u64 = 16_000_000
+
+fn env(platform: Platform) -> Env { Env { platform } }
+
+fn drag(phase: ui.ScrollPhase, glide: ui.ScrollPhase) -> ui.engine.HostEvent { scroll(phase, glide, 0.0, 0.0, 0) }
+
+fn move_list(mut e: Env, dy: f32) { e.on(.Scroll { id: ui.key("a").bits, dy, view: 500.0, most: 1000.0 }) }
+
+test "a list stops at both ends" {
+    let e = env(.Android)
+    e.note(drag(.Changed, .None))
+    move_list(mut e, 400.0)
+    assert e.offset("a") == 400.0
+    move_list(mut e, 5000.0)
+    assert e.offset("a") == 1000.0
+    move_list(mut e, -9000.0)
+    assert e.offset("a") == 0.0 && !e.moving()
+}
+
+test "on the iPhone a list hangs past its end, then swings back" {
+    let e = env(.Ios)
+    e.note(drag(.Changed, .None))
+    move_list(mut e, -100.0)
+    let out = e.offset("a")
+    assert out < -30.0 && out > -100.0
+    e.note(drag(.Ended, .None))
+    let now = FRAME
+    for _ in 0..120u64 { let _ = e.tick(now); now += FRAME; assert e.offset("a") >= out && e.offset("a") <= 0.0 }
+    assert e.offset("a") == 0.0 && !e.moving()
+}
+
+test "a glide into the end bounces once" {
+    let e = env(.Ios)
+    e.note(drag(.None, .Changed))
+    let now = FRAME
+    let far: f32 = 0.0
+    let turns: u64 = 0
+    let was = false
+    for _ in 0..200u64 {
+        let _ = e.tick(now)
+        now += FRAME
+        move_list(mut e, 40.0)
+        far = std.num.max(far, e.offset("a"))
+        if e.moving() && !was { turns += 1 }
+        was = e.moving()
+    }
+    assert far > 1020.0 && far < 1200.0
+    assert turns == 1 && e.offset("a") == 1000.0
+    // The next swipe works again.
+    e.note(drag(.Began, .None))
+    move_list(mut e, -50.0)
+    assert e.offset("a") == 950.0
+}
+
+test "only the rows on screen are drawn" {
+    let at = rows(10_000, 56.0, 280_000.0, 700.0)
+    assert at.first == 4998 && at.anchor == 5000 && at.end - at.first < 20
+    assert rows(3, 56.0, 0.0, 700.0).end == 3 && rows(0, 56.0, 0.0, 700.0).end == 0
+    let pulled = rows(10_000, 56.0, -30.0, 700.0)
+    assert pulled.first == 0 && pulled.top == 30.0
+}

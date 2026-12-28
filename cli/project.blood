@@ -66,13 +66,20 @@ pub fn escape_xml(text: str) -> str {
 }
 
 /// Puts this version of the framework in the app at `folder`, with the app's name for the Mac window.
-fn Project.sync(p: Project, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Stop } {
-    mirror("${home()?}/framework", "$folder/$FRAMEWORK")?
+fn Project.sync(p: Project, folder: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { Stop } {
+    let changed = mirror("${home()?}/framework", "$folder/$FRAMEWORK")?
     let name = p.name.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
     let text = "// Written by `onevein` from onevein.json.\nnamespace mac\n\nconst NAME: str = \"$name\"\n"
     let path = "$folder/$FRAMEWORK/mac/info.blood"
     let old = std.sys.Fs.read_text(path) catch { _ => "" }
     if old != text { write(path, text)? }
+    changed
+}
+
+/// Updates the framework in the current folder, and `package.lock` if the framework changed.
+fn Project.refresh(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if !p.sync(".")? { return }
+    try { let _ = blood([], ["pkg", "lock", "--offline"])? } catch { _ => { let _ = blood([], ["pkg", "lock"])? } }
 }
 
 /// The app's name for a folder called `folder`: `my_app` gives `My App`.
@@ -107,6 +114,6 @@ fn create(args: Args) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails
     copy_all("${home()?}/template", folder)?
     let json = std.json.format_pretty(std.json.encode(p)) catch { _ => std.json.encode(p) }
     write("$folder/$SETTINGS", "$json\n")?
-    p.sync(folder)?
+    let _ = p.sync(folder)?
     say("Made ${p.name} in $folder. Your code is in $folder/app/app.blood.\n\nStart it with:\n  cd $folder\n  onevein run")
 }

@@ -49,21 +49,26 @@ fn copy_all(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
 }
 
 /// Makes the folder `to` the same as `from`. Files that already match are left alone, so Blood does
-/// not build them again. What a build put in `native` or in `info.blood` stays.
-fn mirror(from: str, to: str) needs { std.sys.Fs } fails { Stop } {
+/// not build them again. What a build put in `native` or in `info.blood` stays. Returns whether
+/// anything changed.
+fn mirror(from: str, to: str) -> bool needs { std.sys.Fs } fails { Stop } {
+    let changed = false
     new_folder(to)?
     let names: Vec<str> = ["native", "info.blood"]
     for entry in std.sys.Fs.list(from) catch { e => fail about(e) } {
         let (a, b) = ("$from/${entry.name}", "$to/${entry.name}")
         names.push(entry.name.clone())
-        if entry.kind == .Dir { mirror(a, b)?; continue }
+        if entry.kind == .Dir { if mirror(a, b)? { changed = true }; continue }
         let new = std.sys.Fs.read(a) catch { e => fail about(e) }
         let old: Vec<u8> = std.sys.Fs.read(b) catch { _ => [] }
-        if old != new { put(b, new)? }
+        if old != new { put(b, new)?; changed = true }
     }
     for entry in std.sys.Fs.list(to) catch { e => fail about(e) } {
-        if !names.any(|n| n == entry.name) { std.sys.Fs.remove_tree("$to/${entry.name}") catch { e => fail about(e) } }
+        if names.any(|n| n == entry.name) { continue }
+        std.sys.Fs.remove_tree("$to/${entry.name}") catch { e => fail about(e) }
+        changed = true
     }
+    changed
 }
 
 /// Runs `program` and returns what it printed. If it fails, the user sees all of its output.
