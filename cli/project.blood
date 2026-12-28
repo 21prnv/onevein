@@ -76,9 +76,10 @@ fn Project.sync(p: Project, folder: str) -> bool needs { std.sys.Fs, std.sys.Pro
     changed
 }
 
-/// Updates the framework in the current folder, and `package.lock` if the framework changed.
+/// Updates the framework in the current folder, and `package.lock` if the framework changed or a new app
+/// does not have one yet.
 fn Project.refresh(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    if !p.sync(".")? { return }
+    if !p.sync(".")? && is_there("package.lock") { return }
     try { let _ = blood([], ["pkg", "lock", "--offline"])? } catch { _ => { let _ = blood([], ["pkg", "lock"])? } }
 }
 

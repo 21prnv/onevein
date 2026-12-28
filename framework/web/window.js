@@ -1,6 +1,6 @@
-// Sits between Blood's page code and the app. It adds two things that Blood's page code has no place for:
-// how fingers move, which `vein.Touch` turns into scrolling, and the address bar and back button, which
-// follow the pages of `vein.pages`.
+// Sits between Blood's page code and the app. It adds what Blood's page code has no place for: how fingers
+// move, which `vein.Touch` turns into scrolling, the address bar and back button, which follow the pages of
+// `vein.pages`, and the messages between the app and the browser.
 import { openWindow as open } from './blood_window.js'
 export * from './blood_window.js'
 
@@ -20,7 +20,10 @@ async function openApp(args) {
   WebAssembly.instantiate = async (...given) => {
     const { module, instance } = await instantiate.apply(WebAssembly, given)
     app.call = instance.exports
-    const open_surface = (...size) => (app.handle = instance.exports.open_surface(...size))
+    const open_surface = (...size) => {
+      lend(app, first(), (at, length) => { app.handle = instance.exports.open_surface(...size, at, length) })
+      return app.handle
+    }
     return { module, instance: { exports: { ...instance.exports, open_surface } } }
   }
   try { app.ui = await open(...args) } finally { WebAssembly.instantiate = instantiate }
@@ -33,6 +36,82 @@ function borrow(app, bytes, use) {
   try { return use(at) } finally { app.call.blood_free(at, Math.max(bytes, 1)) }
 }
 
+/// Runs `use` with `bytes` copied into the app's memory.
+function lend(app, bytes, use) {
+  borrow(app, bytes.length, at => {
+    new Uint8Array(app.call.memory.buffer, at, bytes.length).set(bytes)
+    use(at, bytes.length)
+  })
+}
+
+/// Makes the page draw. This event does nothing else.
+const draw = () => document.querySelector('#surface').dispatchEvent(new PointerEvent('pointerleave'))
+
+// A message is a name with some parts: how many parts, then the length and the bytes of each, as in
+// framework/vein/wire.blood.
+function pack(...parts) {
+  const all = parts.map(p => (typeof p === 'string' ? new TextEncoder().encode(p) : p))
+  const out = new Uint8Array(4 + all.reduce((n, p) => n + 4 + p.length, 0))
+  const view = new DataView(out.buffer)
+  view.setUint32(0, all.length, true)
+  let at = 4
+  for (const p of all) { view.setUint32(at, p.length, true); out.set(p, at + 4); at += 4 + p.length }
+  return out
+}
+
+function unpack(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+  const out = []
+  let at = 0
+  while (at < bytes.length) {
+    const parts = []
+    let left = view.getUint32(at, true)
+    for (at += 4; left > 0; left--) {
+      const length = view.getUint32(at, true)
+      parts.push(bytes.slice(at + 4, at + 4 + length))
+      at += 4 + length
+    }
+    out.push(parts)
+  }
+  return out
+}
+
+const night = matchMedia('(prefers-color-scheme: dark)')
+const look = () => pack('look', night.matches ? 'dark' : 'light')
+
+/// What the app should know before it draws.
+const first = () => look()
+
+/// Sends a message to the app.
+function tell(app, message) {
+  lend(app, message, (at, length) => app.call.tell_app(app.handle, at, length))
+  draw()
+}
+
+/// Does what the app asked for.
+function handle(app, parts) {
+  const text = i => new TextDecoder().decode(parts[i])
+  if (text(0) === 'look') {
+    document.documentElement.style.colorScheme = text(1)
+    document.documentElement.dataset.look = text(1)
+  }
+}
+
+/// Picks up what the app asked for since the last step.
+function calls(app) {
+  const room = 4096
+  let got = null
+  for (let at = 0, all = 1; at < all; at += room) {
+    borrow(app, room, to => {
+      all = app.call.app_calls(app.handle, at, to, room)
+      if (all === 0) return
+      got ??= new Uint8Array(all)
+      got.set(new Uint8Array(app.call.memory.buffer, to, Math.min(room, all - at)), at)
+    })
+  }
+  if (got) for (const parts of unpack(got)) handle(app, parts)
+}
+
 function path(app) {
   const room = 2048
   return borrow(app, room, at => {
@@ -42,11 +121,7 @@ function path(app) {
 }
 
 function visit(app, back, path) {
-  const text = new TextEncoder().encode(path)
-  borrow(app, text.length, at => {
-    new Uint8Array(app.call.memory.buffer, at, text.length).set(text)
-    app.call.page_visit(app.handle, back, at, text.length)
-  })
+  lend(app, new TextEncoder().encode(path), (at, length) => app.call.page_visit(app.handle, back, at, length))
 }
 
 const address = path => '#/' + encodeURI(path)
@@ -84,8 +159,7 @@ function followPages(app) {
     visit(app, to < now ? now - to : 0, linked())
     depth = to
     turns = app.call.page_turns(app.handle)
-    // Any event makes the page draw, and this one does nothing else.
-    document.querySelector('#surface').dispatchEvent(new PointerEvent('pointerleave'))
+    draw()
   })
   return () => { if (app.call.page_turns(app.handle) !== turns) follow() }
 }
@@ -95,11 +169,13 @@ export async function openWindow(...args) {
   const { ui } = app
   const step = ui.step
   const follow = followPages(app)
+  night.addEventListener('change', () => tell(app, look()))
   ui.step = (now, kind = 0, mods = 0, a = 0, b = 0) => {
     const out = finger && DOWN_MOVE_UP.includes(kind)
       ? step.call(ui, when || now, kind, mods | FINGER, a, b)
       : step.call(ui, now, kind, mods, a, b)
     follow()
+    calls(app)
     return out
   }
   return ui

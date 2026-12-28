@@ -6,7 +6,7 @@ fn route(mut s: app.State, mut w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent) {
 
 /// Three fast scrolls of 500 points arrive before one frame is drawn. Returns the offset.
 fn flick(together: bool) -> f32 {
-    let s = app.State.new()
+    let s = app.State.new(vein.Env {})
     let w = ui.Scene.open<app.Msg>(64, 400.0, 700.0)
     let sh = ui.FakeShell {}
     let queue = vein.Queue {}

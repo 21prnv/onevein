@@ -44,9 +44,7 @@ struct Stack {
 }
 
 /// An `Env` for an app with tabs. Each one starts with the page at its path.
-pub fn Env.tabs(paths: [str]) -> Env {
-    Env { stacks: [Stack { pages: [p.clone()] } for p in paths] }
-}
+pub fn Env.tabs(mut e: Env, paths: [str]) { e.stacks = [Stack { pages: [p.clone()] } for p in paths] }
 
 /// The path of the page on screen.
 pub fn Env.path(e: Env) -> str {
@@ -185,7 +183,7 @@ fn ease(x: f32, speed: f32, pull: f32, t: f32) -> (f32, f32) {
 /// has to cope with data that is gone.
 ///
 /// ```blood
-/// vein.pages(mut v, s.env, theme(s), |e| Msg.Vein(e)) { mut v, move page =>
+/// vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
 ///     match page.part(0) {
 ///         "task" => task(s, page, mut v)
 ///         _ => home(s, page, mut v)
@@ -193,14 +191,14 @@ fn ease(x: f32, speed: f32, pull: f32, t: f32) -> (f32, f32) {
 /// }
 /// ```
 pub fn pages<Msg>(
-    mut v: ui.View<Msg>, env: Env, theme: ui.tokens.Theme, send: |Event| -> Msg, draw: |mut ui.View<Msg>, move Page| -> (),
+    mut v: ui.View<Msg>, env: Env, send: |Event| -> Msg, draw: |mut ui.View<Msg>, move Page| -> (),
 ) {
     let deep = env.depth()
     if deep > 0 {
         v.key(.Escape, ui.Mods {}, send(.Back))
         v.key(.Char('['), ui.Mods { cmd: true }, send(.Back))
     }
-    let paper = colours(theme).bg
+    let paper = env.colours().bg
     let clip = v.style(ui.Style { clip_children: true })
     let all = v.open_stack("pages${env.tab}", ui.Box { h: .Fill, style: clip })
     if env.tab >= env.stacks.len() || (env.stacks[env.tab].shown == 1.0 && env.stacks[env.tab].gone is .None) {

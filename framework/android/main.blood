@@ -3,6 +3,16 @@ namespace android
 
 extern service Bridge { fn register(vm: u64) -> i32 = "blood_android_register_view"; }
 
+/// The phone. See `device.c`.
+extern service Device {
+    fn register(vm: u64) = "onevein_register"
+    fn first(mut out: [u8]) -> u64 = "onevein_first"
+    fn call(messages: [u8]) = "onevein_call"
+}
+
+/// The view's event for messages from `Device.java`.
+const EV_MESSAGE: u32 = 265
+
 struct Live {
     host: host.Host
     surface: ui.android.Surface<app.Msg>
@@ -11,12 +21,19 @@ struct Live {
 }
 
 @export("JNI_OnLoad")
-pub fn load(vm: u64, _reserved: u64) -> i32 needs { Bridge } { Bridge.register(vm) }
+pub fn load(vm: u64, _reserved: u64) -> i32 needs { Bridge, Device } {
+    Device.register(vm)
+    Bridge.register(vm)
+}
 
 @export("blood_android_open")
-pub fn open(_snapshot: [u8]) -> u64 {
-    let h = host.start(.Android)
-    let surface = ui.android.Surface.new<app.Msg>(256, app.theme(h.model))
+pub fn open(_snapshot: [u8]) -> u64 needs { Device } {
+    let first = host.room(0)
+    // The first call only tells the size.
+    first = host.room(Device.first(mut first))
+    let _ = Device.first(mut first)
+    let h = host.start(.Android, first.view_of())
+    let surface = ui.android.Surface.new<app.Msg>(256, h.model.env.theme())
     std.hot.box_new<Live>(Live { host: move h, surface: move surface })
 }
 
@@ -29,9 +46,22 @@ pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
 @export("blood_android_event")
 pub fn event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
-) -> u32 needs { ui.WindowHost } {
+) -> u32 needs { ui.WindowHost, Device } {
     let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
     defer { std.hot.box_put<Live>(handle, move s) }
+    let wants = s.handle(handle, kind, mods, a, b, now_ns, reduce_motion, text)
+    let calls = s.host.calls()
+    if calls.len() > 0 { Device.call(calls.view_of()) }
+    wants
+}
+
+fn Live.handle(
+    mut s: Live, handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
+) -> u32 needs { ui.WindowHost } {
+    if kind == EV_MESSAGE {
+        s.host.model.env.hear(text)
+        return s.wants()
+    }
     if kind == ui.android.EV_EDGES {
         if ui.android.Edges.decode(text) is .Some(edges) {
             s.host.model.env.top = edges.combined().top
@@ -62,7 +92,7 @@ pub fn event(
         return if gliding && s.at_end { s.wants() & ~ui.android.REQ_WANTS_FRAME } else { s.wants() | ui.android.REQ_WANTS_FRAME }
     }
     if kind == ui.engine.EV_TICK {
-        s.surface.inner.shell.core.theme = app.theme(s.host.model)
+        s.surface.inner.shell.core.theme = s.host.model.env.theme()
         s.surface.frame_with(s.host.model, handle, app.draw)
     }
     s.wants()

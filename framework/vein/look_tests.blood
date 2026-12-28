@@ -1,0 +1,70 @@
+namespace vein
+
+fn bytes_of(parts: [str]) -> Vec<u8> {
+    let m = Message.new(parts[0])
+    for i in 1..parts.len() { m.add(parts[i]) }
+    m.pack()
+}
+
+test "messages come back as they were sent" {
+    let all = bytes_of(["look", "dark"])
+    for b in bytes_of(["save", "naïve ключ", ""]) { all.push(b) }
+    let got = unpack(all.view_of())
+    assert got.len() == 2
+    assert got[0].text(0) == "look" && got[0].text(1) == "dark"
+    assert got[1].text(1) == "naïve ключ" && got[1].parts.len() == 3 && got[1].text(9) == ""
+}
+
+test "a message that is cut short is left out" {
+    let all = bytes_of(["look", "dark"])
+    let whole = all.len()
+    for n in 0..whole { assert unpack(all.view_of()[0u64..n]).len() == 0 }
+    // A length far past the end must not be believed.
+    assert unpack([1u8, 0, 0, 0, 255, 255, 255, 255, 1]).len() == 0
+    assert unpack([255u8, 255, 255, 255]).len() == 0
+}
+
+test "the app follows the device until the user picks" {
+    let e = Env {}
+    e.hear(bytes_of(["look", "dark"]).view_of())
+    assert e.theme() is .Dark
+    e.hear(bytes_of(["look", "light"]).view_of())
+    assert e.theme() is .Light
+    e.on(.Look(.Dark))
+    assert e.theme() is .Dark
+    e.on(.Look(.Device))
+    assert e.theme() is .Light
+}
+
+test "words on the app's own colour can be read" {
+    let e = Env { accent: .Some(ui.Color.from_rgb(0xfde047, 1.0)) }
+    assert e.colours().accent == ui.Color.from_rgb(0xfde047, 1.0)
+    assert ink_on(ui.Color.from_rgb(0xfde047, 1.0)).r < 0.1
+    assert ink_on(ui.Color.from_rgb(0xdc2626, 1.0)).r > 0.9
+}
+
+struct Panel { env: Env, on: bool = false, pressed: u64 = 0 }
+
+fn panel(s: Panel, mut v: ui.View<u8>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        switch(mut v, s.env, "dark", "Dark", s.on, 1)
+        button(mut v, s.env, "go", "Go", .Main, 2)
+    }
+}
+
+test "a switch and a button take presses across their whole width" {
+    let s = Panel { env: Env { platform: .Ios } }
+    let w = ui.Scene.open<u8>(64, 300.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, panel)
+    for (x, y) in [(5.0f32, 24.0f32), (290.0, 24.0), (150.0, 72.0)] {
+        for ev in [ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+            w.input_with(mut s, ev, panel) { mut s, move m, move c =>
+                if m == 1 { s.on = !s.on } else { s.pressed += 1 }
+                move c
+            }
+        }
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, panel)
+    }
+    assert !s.on && s.pressed == 1
+}

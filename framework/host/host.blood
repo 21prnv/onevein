@@ -3,6 +3,9 @@ namespace host
 /// How wide the strip at the left of an iPhone is where a swipe goes back, in points.
 const EDGE: f32 = 28.0
 
+/// Room for `size` bytes from the device.
+pub fn room(size: u64) -> Vec<u8> { Vec.filled<u8>(size, 0) }
+
 /// A finger that came down in that strip.
 @derive(Copy)
 struct Edge {
@@ -21,15 +24,32 @@ pub struct Host {
     model: app.State
     edge: Option<Edge> = .None
     wide: f32 = 0.0
+    /// Whether the device knows the app as light.
+    light: Option<bool> = .None
     touch: vein.Touch = vein.Touch {}
     queue: vein.Queue = vein.Queue {}
 }
 
-/// Starts the app on `platform`.
-pub fn start(platform: vein.Platform) -> Host {
-    let model = app.State.new()
-    model.env.platform = platform
-    Host { model: move model }
+/// Starts the app on `platform`. `first` holds messages with what the app should know before it draws.
+pub fn start(platform: vein.Platform, first: [u8]) -> Host {
+    let env = vein.Env { platform }
+    env.hear(first)
+    Host { model: app.State.new(move env) }
+}
+
+/// Messages for the device, since the last time. They are packed one after the other.
+pub fn Host.calls(mut h: Host) -> Vec<u8> {
+    let light = h.model.env.theme() is .Light
+    if h.light != .Some(light) {
+        h.light = .Some(light)
+        let m = vein.Message.new("look")
+        m.add(if light { "light" } else { "dark" })
+        h.model.env.calls.push(move m)
+    }
+    let out: Vec<u8> = []
+    for m in h.model.env.calls { for b in m.pack() { out.push(b) } }
+    h.model.env.calls.clear()
+    out
 }
 
 /// Handles a message, in the shape the platforms' loops want.

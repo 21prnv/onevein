@@ -51,7 +51,7 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 | `.onevein/` | The framework itself. `onevein` puts it here and keeps it up to date, so Git ignores it. |
 | `build/` | The finished apps. |
 
-`app/app.blood` must have `State` (with an `env` field), `Msg` (with a `Vein` case), `State.new`, `theme`,
+`app/app.blood` must have `State` (with an `env` field), `Msg` (with a `Vein` case), `State.new`,
 `draw` and `on`. The starter app shows all of them.
 
 ## Pages and tabs
@@ -59,7 +59,7 @@ emulator. `--device NAME` picks one. `onevein help` lists every option.
 Every page has a path, such as `settings` or `task/12`. `vein.pages` draws the one on screen:
 
 ```blood
-vein.pages(mut v, s.env, theme(s), |e| Msg.Vein(e)) { mut v, move page =>
+vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
     match page.part(0) {
         "task" => task(s, page, mut v)
         _ => home(s, page, mut v)
@@ -76,12 +76,22 @@ vein.pages(mut v, s.env, theme(s), |e| Msg.Vein(e)) { mut v, move page =>
 | Web | Fade | The browser's back button. Each page has its own link. |
 | Mac | Slide in from the right | Escape or Command-[ |
 
-`vein.header` draws a title and a back button. For tabs, start with `vein.Env.tabs(["tasks", "settings"])` and
-put `vein.tabs` under the pages. Each tab keeps its own pages. `vein.icon` has twelve icons that look the same
+`vein.header` draws a title and a back button. For tabs, call `env.tabs(["tasks", "settings"])` in
+`State.new` and put `vein.tabs` under the pages. Each tab keeps its own pages. `vein.icon` has twelve icons that look the same
 everywhere. `examples/tasks` uses all of it.
 
 Leave `s.env.top` points free at the top of a page and `s.env.bottom` at the bottom. `vein.header`,
 `vein.tabs` and `vein.list` do that by themselves.
+
+## Light and dark
+
+Draw with `s.env.colours()` and the app is light or dark, as the phone or computer is. It changes at once
+when the user switches, and so do the status bar icons.
+
+- `s.env.look` is what the user picked in the app: `Device`, `Light` or `Dark`. `Msg.Vein(.Look(.Dark))` sets it.
+- `s.env.accent` is your app's own colour. Set it in `State.new`.
+- `vein.button` and `vein.switch` use these colours, and words on your colour are white or black, whichever
+  is easier to read. Blood's own `ui.kit` controls work too, with `s.env.theme()`, but their colour is always red.
 
 ## Lists
 
@@ -132,7 +142,6 @@ nothing was compared with Flutter.
 - **Lists:** every row has the same height.
 - **Web:** text width is estimated, not measured, so give big text a full-width box, as the starter app
   does. Finger scrolling was tried with simulated touches, not on a real phone.
-- **Android:** the status bar icons stay white on the light theme.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - Not started: text entry, saved data, camera and other phone features, live reload.
