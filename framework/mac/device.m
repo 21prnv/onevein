@@ -381,6 +381,75 @@ uint64_t onevein_next(uint8_t *out, size_t room) {
     return length;
 }
 
+/// Opens a link outside of the app.
+static void launch(NSString *link) {
+    NSURL *url = [NSURL URLWithString:link];
+    if (!url) return;
+#if TARGET_OS_IPHONE
+    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+#else
+    [NSWorkspace.sharedWorkspace openURL:url];
+#endif
+}
+
+#if TARGET_OS_IPHONE
+/// The controller that is in front, for sheets.
+static UIViewController *front(void) {
+    UIViewController *top = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) top = ((UIWindowScene *)scene).keyWindow.rootViewController ?: top;
+    }
+    while (top.presentedViewController) top = top.presentedViewController;
+    return top;
+}
+#endif
+
+/// Offers the user the system's ways to send text or a link.
+static void share(NSString *what) {
+    BOOL link = [what hasPrefix:@"https://"] || [what hasPrefix:@"http://"];
+    NSArray *items = @[(link ? [NSURL URLWithString:what] : nil) ?: what];
+#if TARGET_OS_IPHONE
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:items applicationActivities:nil];
+    UIViewController *under = front();
+    // An iPad shows it as a bubble, which has to point at something.
+    sheet.popoverPresentationController.sourceView = under.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(under.view.bounds), CGRectGetMidY(under.view.bounds), 1, 1);
+    sheet.popoverPresentationController.permittedArrowDirections = 0;
+    [under presentViewController:sheet animated:YES completion:nil];
+#else
+    NSView *view = NSApp.windows.firstObject.contentView;
+    NSPoint at = [view convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
+    if (!NSPointInRect(at, view.bounds)) at = NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds));
+    NSSharingServicePicker *menu = [[NSSharingServicePicker alloc] initWithItems:items];
+    [menu showRelativeToRect:NSMakeRect(at.x, at.y, 1, 1) ofView:view preferredEdge:NSMinYEdge];
+#endif
+}
+
+static void clip(NSString *text) {
+#if TARGET_OS_IPHONE
+    UIPasteboard.generalPasteboard.string = text;
+#else
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+#endif
+}
+
+/// `feel` is a name of `vein.Feel`.
+static void buzz(NSString *feel) {
+#if TARGET_OS_IPHONE
+    if ([feel isEqualToString:@"Tap"]) {
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    } else {
+        BOOL done = [feel isEqualToString:@"Done"];
+        [[UINotificationFeedbackGenerator new] notificationOccurred:done ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
+    }
+#else
+    // Only a trackpad with a finger on it can do this.
+    NSHapticFeedbackPattern pattern = [feel isEqualToString:@"Tap"] ? NSHapticFeedbackPatternAlignment : NSHapticFeedbackPatternLevelChange;
+    [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeNow];
+#endif
+}
+
 static void handle(NSArray<NSData *> *parts) {
     NSString *name = text(parts, 0);
     if ([name isEqualToString:@"look"]) {
@@ -401,6 +470,14 @@ static void handle(NSArray<NSData *> *parts) {
         [wanted[text(parts, 1)] cancel];
     } else if ([name isEqualToString:@"state"] && parts.count > 1) {
         leave(parts[1]);
+    } else if ([name isEqualToString:@"launch"]) {
+        launch(text(parts, 1));
+    } else if ([name isEqualToString:@"share"]) {
+        share(text(parts, 1));
+    } else if ([name isEqualToString:@"copy"]) {
+        clip(text(parts, 1));
+    } else if ([name isEqualToString:@"buzz"]) {
+        buzz(text(parts, 1));
     } else if ([name isEqualToString:@"note"]) {
         NSLog(@"OneVein: %@", text(parts, 1));
     }

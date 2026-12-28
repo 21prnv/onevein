@@ -247,6 +247,42 @@ function addPictures(frame) {
   frame.runs.unshift(...runs)
 }
 
+/// Opens a link outside of the app. The mail and phone apps open without a new tab.
+function launch(link) {
+  if (/^https?:/i.test(link)) window.open(link, '_blank', 'noopener')
+  else location.href = link
+}
+
+/// Offers the browser's ways to send text or a link. Without any, it is copied, and the user reads that.
+async function share(what) {
+  const all = /^https?:/i.test(what) ? { url: what } : { text: what }
+  if (navigator.canShare?.(all)) return navigator.share(all).catch(() => {})
+  if (await copy(what)) say('Copied')
+}
+
+async function copy(what) {
+  try {
+    await navigator.clipboard.writeText(what)
+    return true
+  } catch (error) {
+    console.warn('OneVein could not copy:', error)
+    return false
+  }
+}
+
+/// Shows a few words at the bottom of the page for two seconds.
+function say(words) {
+  const box = document.createElement('div')
+  box.role = 'status'
+  box.textContent = words
+  box.style.cssText = 'position:fixed;left:50%;bottom:32px;transform:translateX(-50%);padding:10px 18px;border-radius:99px;background:var(--ink);color:var(--paper);font:14px system-ui,sans-serif'
+  document.body.append(box)
+  setTimeout(() => box.remove(), 2000)
+}
+
+/// Milliseconds on, off and on. Only some phones do this.
+const FEELS = { Tap: [10], Done: [15, 60, 15], Wrong: [40, 60, 40] }
+
 /// Does what the app asked for.
 function handle(app, parts) {
   const text = i => new TextDecoder().decode(parts[i])
@@ -257,6 +293,10 @@ function handle(app, parts) {
   }
   if (text(0) === 'picture') picture(app, Number(text(1)), text(2), Number(text(3)), Number(text(4)), text(5) === 'inside')
   if (text(0) === 'unwanted') drop(Number(text(1)))
+  if (text(0) === 'launch') launch(text(1))
+  if (text(0) === 'share') share(text(1))
+  if (text(0) === 'copy') copy(text(1))
+  if (text(0) === 'buzz') navigator.vibrate?.(FEELS[text(1)])
   if (text(0) === 'note') console.info('OneVein:', text(1))
   if (text(0) === 'state') {
     sessionStorage.setItem(BEFORE, text(1))

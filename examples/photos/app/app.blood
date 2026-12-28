@@ -5,12 +5,15 @@ namespace app
 pub enum Msg {
     Open(str)
     Retry
+    Share(str)
+    Copy(str)
+    Web(str)
     Vein(vein.Event)
 }
 
 /// A photo, as the server describes it.
 @derive(std.Json)
-pub struct Photo { id: str, author: str, width: u32, height: u32 }
+pub struct Photo { id: str, author: str, width: u32, height: u32, url: str = "" }
 
 @derive(std.Json)
 pub struct State {
@@ -32,6 +35,9 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match move msg {
         .Open(id) => s.env.open("photo/$id")
         .Retry => s.env.get("photos", "https://picsum.photos/v2/list?limit=100")
+        .Share(link) => s.env.share(link)
+        .Copy(link) => { s.env.clip(link); s.env.buzz(.Done) }
+        .Web(link) => { let _ = s.env.launch(link) }
         .Vein(e) => {
             s.env.on(e)
             if e.answers("photos") { s.photos = s.env.json<Vec<Photo>>("photos") ?? [] }
@@ -98,7 +104,7 @@ fn photo(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(t.muted) })
     let wide = v.width() - 32.0
     let shape = p.height.to_f32() / std.num.max(p.width.to_f32(), 1.0)
-    let high = std.num.min(wide * shape, v.height() - s.env.top - s.env.bottom - 130.0)
+    let high = std.num.min(wide * shape, v.height() - s.env.top - s.env.bottom - 190.0)
     v.col("body", ui.Box { h: .Fill, gap: 12.0, style: body }) { mut v =>
         v.stack("frame", ui.Box { h: .Fixed(high) }) { mut v =>
             let from = "https://picsum.photos/id/${p.id}/1600/${std.f32.round(1600.0 * shape).to_u32()}"
@@ -111,5 +117,10 @@ fn photo(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
             }
         }
         v.text("author", "Photo by ${p.author}, from picsum.photos", muted)
+        v.row("tools", ui.Box { gap: 8.0 }) { mut v =>
+            v.col("share", ui.Box { w: .Fill }) { mut v => vein.button(mut v, s.env, "press", "Share", .Main, .Share(p.url.clone())) }
+            v.col("copy", ui.Box { w: .Fill }) { mut v => vein.button(mut v, s.env, "press", "Copy link", .Quiet, .Copy(p.url.clone())) }
+            v.col("web", ui.Box { w: .Fill }) { mut v => vein.button(mut v, s.env, "press", "Website", .Quiet, .Web(p.url.clone())) }
+        }
     }
 }

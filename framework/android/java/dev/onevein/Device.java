@@ -1,16 +1,22 @@
 package dev.onevein;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.net.http.HttpResponseCache;
 import android.os.Build;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.view.WindowInsetsController;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -98,10 +104,39 @@ final class Device {
             case "ask": ask(parts); break;
             case "stop": stop(text(parts, 1)); break;
             case "picture": picture(parts); break;
+            case "launch": start(new Intent(Intent.ACTION_VIEW, Uri.parse(text(parts, 1)))); break;
+            case "share": share(text(parts, 1)); break;
+            case "copy": activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text(parts, 1))); break;
+            case "buzz": buzz(text(parts, 1)); break;
             case "state": Live.leave(activity, parts.get(1)); break;
             case "note": Log.i("OneVein", text(parts, 1)); break;
             case "unwanted": wanted.remove(text(parts, 1)); break;
             default: break;
+        }
+    }
+
+    /** Opens another app. A phone may have none that can do it. */
+    private static void start(Intent intent) {
+        try {
+            activity.startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Log.w("OneVein", "No app can open " + intent.getData(), e);
+        }
+    }
+
+    /** Offers the user the apps that can send this text or link. */
+    private static void share(String what) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, what);
+        start(Intent.createChooser(send, null));
+    }
+
+    /** {@code feel} is a name of {@code vein.Feel}. */
+    private static void buzz(String feel) {
+        boolean named = Build.VERSION.SDK_INT >= 30;
+        switch (feel) {
+            case "Tap": view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); break;
+            case "Done": view.performHapticFeedback(named ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.CONTEXT_CLICK); break;
+            default: view.performHapticFeedback(named ? HapticFeedbackConstants.REJECT : HapticFeedbackConstants.LONG_PRESS); break;
         }
     }
 
