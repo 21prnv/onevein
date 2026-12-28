@@ -46,6 +46,7 @@ fn run() -> u8 needs { ui.WindowHost, Device } {
         if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
             let _ = sh.present(mut w, kind, active)
         }
+        h.focus(mut w)
         if w.quit { return 0 }
         let calls = h.calls()
         if calls.len() > 0 { Device.call(calls.view_of()) }

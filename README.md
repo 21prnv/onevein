@@ -106,6 +106,33 @@ vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, 
 
 `s.env.offset("tasks")` tells how far it is scrolled, and `s.env.scroll_to("tasks", 0.0)` moves it.
 
+## Typing
+
+`vein.field` is a line of text that people can type in. Your app keeps the text, and gets the new one after
+every change:
+
+```blood
+let f = vein.Field { label: "Email", hint: "you@example.com", purpose: .Email, enter: .Next }
+vein.field(mut v, s.env, "email", s.email, f, |move t| Msg.Email(move t), .None)
+```
+
+- `purpose` picks the keyboard on a phone: `Text`, `Email`, `Number`, `Link` or `Secret`, which shows dots.
+- `enter` is what the Enter key says and does. `Next` moves to the next field, `Send` stays in this one, and
+  `Done`, `Search` and `Go` close the keyboard. The last argument is a message to send when it is pressed.
+- `s.env.type_in("email")` lets people type in that field right away.
+
+While the keyboard is open, the app gets the space above it and `vein.tabs` hides.
+
+## Saving
+
+```blood
+s.env.save("name", s.name)          // keep it on the device
+let name = env.saved("name") ?? ""  // read it back in State.new, the next time the app starts
+```
+
+This is for settings and short lists, because all of it is read when the app starts. It is not a place for
+passwords. What the user picked in `s.env.look` is saved by itself.
+
 ## What is in this folder
 
 | Path | What it is |
@@ -142,9 +169,10 @@ nothing was compared with Flutter.
 - **Lists:** every row has the same height.
 - **Web:** text width is estimated, not measured, so give big text a full-width box, as the starter app
   does. Finger scrolling was tried with simulated touches, not on a real phone.
+- **Typing:** a field has one line. Android has no @ key in front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
-- Not started: text entry, saved data, camera and other phone features, live reload.
+- Not started: internet requests, pictures, camera and other phone features, live reload.
 
 ## License
 

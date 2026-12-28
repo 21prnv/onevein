@@ -3,7 +3,7 @@ namespace bench
 const FRAMES: u64 = 3000
 
 fn many(n: u64) -> app.State {
-    app.State { env: vein.Env {}, done: [i % 3 == 0 for i in 0..n], rows: [i for i in 0..n], finished: n / 3 }
+    app.State { env: vein.Env {}, own: [], done: [i % 3 == 0 for i in 0..n], rows: [i for i in 0..n], finished: n / 3 }
 }
 
 /// Scrolls a list of `n` rows and returns the median and 95th percentile frame, in nanoseconds.

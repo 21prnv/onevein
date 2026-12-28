@@ -32,8 +32,10 @@ pub fn header<Msg>(mut v: ui.View<Msg>, env: Env, page: Page, title: str, send: 
 pub struct Tab { name: str, icon: Icon }
 
 /// The bar at the bottom that switches between the tabs named in `Env.tabs`, in the same order. It leaves
-/// room for the line at the bottom of a phone. Put it under `vein.pages`.
+/// room for the line at the bottom of a phone, and goes away while the keyboard is open. Put it under
+/// `vein.pages`.
 pub fn tabs<Msg>(mut v: ui.View<Msg>, env: Env, tabs: [Tab], send: |Event| -> Msg) {
+    if env.typing { return }
     let t = env.colours()
     let tall: f32 = if env.platform is .Android { 64.0 } else { 52.0 }
     let look = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets { top: 0.0, right: 0.0, bottom: env.bottom, left: 0.0 } })

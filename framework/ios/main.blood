@@ -1,8 +1,11 @@
 /// Runs the app inside `OneVeinController`. The view calls these four functions.
 namespace ios
 
-/// From the controller: `a` and `b` are the space the phone needs at the top and the bottom.
+/// From the controller: `a` and `b` are the space the phone needs at the top and the bottom, and `mods`
+/// is 1 while the keyboard is open.
 const EV_EDGES: u32 = 257
+/// The most bytes a field can hold. The controller gets it together with the code of the field.
+const LONGEST: u32 = 0xffff00
 
 /// The phone. See `device.m` in the `mac` folder.
 extern service Device {
@@ -35,7 +38,7 @@ pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
 
 @export("blood_ios_event")
 pub fn event(
-    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, _text: [u8],
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 needs { ui.WindowHost, Device } {
     let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
     defer { std.hot.box_put<Live>(handle, move s) }
@@ -51,20 +54,46 @@ pub fn event(
     if kind == EV_EDGES {
         s.host.model.env.top = a.to_f32() / 16.0
         s.host.model.env.bottom = b.to_f32() / 16.0
+        s.host.model.env.typing = mods == 1
         s.surface.window.invalidate()
-        return s.surface.requests(0, false) | ui.ios.REQ_WANTS_FRAME
+        return s.wants() | ui.ios.REQ_WANTS_FRAME
     }
-    let held = s.surface.window.is_dragging()
-    for ev in s.host.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, held) {
-        s.host.before(ev, mut s.surface.window)
-        ui.ios.route_with(mut s.surface.window, mut s.host.model, ev, app.draw, host.on)
-        s.host.after(ev, s.surface.window.wants_frame())
+    if kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT {
+        // `text` is all of the field, and `a` is where the caret is in it.
+        s.type_in(text, a, now_ns)
+    } else {
+        let field = host.typing(s.surface.window)
+        s.route(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns })
+        if kind == ui.engine.EV_KEY && a == ui.tokens.KEY_ENTER.to_i32() && field is .Some(f) && s.host.entered(mut s.surface.window, f) {
+            s.route(ui.engine.HostEvent { kind, mods, a: ui.tokens.KEY_TAB.to_i32(), b, t_ns: now_ns })
+        }
     }
     if kind != ui.engine.EV_MOVE {
         s.surface.shell.core.theme = s.host.model.env.theme()
         s.surface.frame_with(s.host.model, handle, app.draw)
+        s.host.focus(mut s.surface.window)
     }
     let calls = s.host.calls()
     if calls.len() > 0 { Device.call(calls.view_of()) }
-    s.surface.requests(0, false) | if s.host.busy() { ui.ios.REQ_WANTS_FRAME } else { 0 }
+    s.wants()
+}
+
+fn Live.route(mut s: Live, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    for e in s.host.read(ev, s.surface.window.is_dragging()) {
+        s.host.before(e, mut s.surface.window)
+        ui.ios.route_with(mut s.surface.window, mut s.host.model, e, app.draw, host.on)
+        s.host.after(e, s.surface.window.wants_frame())
+    }
+}
+
+fn Live.type_in(mut s: Live, text: [u8], caret: i32, now_ns: u64) {
+    let new = std.text.from_utf8_slice(text) catch { _ => return }
+    let .Some(field) = host.typing(s.surface.window) else { return }
+    s.host.typed(mut s.surface.window, field.value, new, if caret > 0 { caret.to_u64() } else { 0 }, now_ns)
+}
+
+/// What the controller should do next.
+fn Live.wants(s: Live) -> u32 {
+    let keyboard = if host.typing(s.surface.window) is .Some(f) { LONGEST | f.code } else { 0 }
+    s.surface.requests(keyboard, false) | if s.host.busy() { ui.ios.REQ_WANTS_FRAME } else { 0 }
 }

@@ -71,6 +71,25 @@ static NSArray *look(void) {
     return @[@"look", dark ? @"dark" : @"light"];
 }
 
+/// What `Env.save` keeps, under this one name in the app's defaults.
+static NSString *const KEPT = @"OneVein";
+
+/// One message for each thing the app saved.
+static NSData *kept(void) {
+    NSMutableData *out = [NSMutableData data];
+    NSDictionary *all = [NSUserDefaults.standardUserDefaults dictionaryForKey:KEPT];
+    for (NSString *key in all) {
+        if ([all[key] isKindOfClass:NSString.class]) [out appendData:pack(@[@"kept", key, all[key]])];
+    }
+    return out;
+}
+
+static void keep(NSString *key, NSString *value) {
+    NSMutableDictionary *all = [[NSUserDefaults.standardUserDefaults dictionaryForKey:KEPT] mutableCopy] ?: [NSMutableDictionary dictionary];
+    all[key] = value;
+    [NSUserDefaults.standardUserDefaults setObject:all forKey:KEPT];
+}
+
 void onevein_look_changed(void) { tell(look()); }
 
 static uint64_t copy(NSData *from, uint8_t *out, size_t room) {
@@ -88,7 +107,9 @@ uint64_t onevein_first(uint8_t *out, size_t room) {
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; onevein_look_changed(); }];
     });
 #endif
-    return copy(pack(look()), out, room);
+    NSMutableData *all = [pack(look()) mutableCopy];
+    [all appendData:kept()];
+    return copy(all, out, room);
 }
 
 /// Writes the messages for the app, and forgets them once they fit.
@@ -104,6 +125,10 @@ static void handle(NSArray<NSData *> *parts) {
 #if TARGET_OS_IPHONE
         [NSNotificationCenter.defaultCenter postNotificationName:@"OneVeinLook" object:text(parts, 1)];
 #endif
+    } else if ([name isEqualToString:@"keep"]) {
+        keep(text(parts, 1), text(parts, 2));
+    } else if ([name isEqualToString:@"forget"]) {
+        keep(text(parts, 1), nil);
     }
 }
 

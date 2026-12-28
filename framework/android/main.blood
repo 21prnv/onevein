@@ -18,6 +18,14 @@ struct Live {
     surface: ui.android.Surface<app.Msg>
     /// The last scroll changed nothing, so the list is at its end.
     at_end: bool = false
+    /// Android's own text box, which lies over the field in focus while people type in it.
+    editor: ui.android.Editor = ui.android.Editor {}
+    /// The field under it.
+    field: ui.Id = ui.Id.none()
+    /// The size of the view, and how much of its bottom the keyboard covers, in sixteenths of a point.
+    wide: i32 = 0
+    tall: i32 = 0
+    covered: i32 = 0
 }
 
 @export("JNI_OnLoad")
@@ -43,6 +51,14 @@ pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Live>(handle) }
 @export("blood_android_snapshot")
 pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
 
+/// Writes what Android's text box should look like.
+@export("blood_android_editor")
+pub fn editor(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<Live>(handle) else { return 0 }
+    defer { std.hot.box_put<Live>(handle, move s) }
+    s.editor.write(s.surface, s.field, mut out)
+}
+
 @export("blood_android_event")
 pub fn event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
@@ -64,11 +80,18 @@ fn Live.handle(
     }
     if kind == ui.android.EV_EDGES {
         if ui.android.Edges.decode(text) is .Some(edges) {
+            let typing = edges.ime.bottom > edges.navigation.bottom
+            s.host.model.env.typing = typing
             s.host.model.env.top = edges.combined().top
-            s.host.model.env.bottom = edges.combined().bottom
+            s.host.model.env.bottom = if typing { 0.0 } else { edges.combined().bottom }
             s.surface.inner.window.invalidate()
+            let covered = if typing { (edges.ime.bottom * 16.0).to_i32() } else { 0 }
+            if covered != s.covered && s.tall > covered {
+                s.covered = covered
+                s.route(ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: s.wide, b: s.tall - covered, t_ns: now_ns })
+            }
         }
-        return s.wants()
+        return s.wants() | ui.android.REQ_WANTS_FRAME
     }
     s.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
     s.host.model.env.still = reduce_motion
@@ -81,11 +104,28 @@ fn Live.handle(
         }
         return s.wants()
     }
-    for ev in s.host.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, false) {
-        s.host.before(ev, mut s.surface.inner.window)
-        ui.android.route_with(mut s.surface.inner.window, mut s.host.model, ev, app.draw, host.on)
-        if ev.kind == ui.engine.EV_SCROLL { s.at_end = !s.surface.inner.window.wants_frame() }
+    if kind == ui.android.EV_EDIT {
+        let old = s.editor.value.clone()
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        if s.editor.receive(s.field, ev, text) {
+            s.host.typed(mut s.surface.inner.window, old, s.editor.value, s.editor.selection.caret, now_ns)
+        }
+        return s.wants()
     }
+    if kind == ui.android.EV_SUBMIT {
+        let .Some(field) = host.typing(s.surface.inner.window) else { return s.wants() }
+        s.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.tokens.KEY_ENTER.to_i32(), b: 0, t_ns: now_ns })
+        // Blood's view moves to the next field by itself.
+        let _ = s.host.entered(mut s.surface.inner.window, field)
+        return s.wants()
+    }
+    if kind == ui.engine.EV_RESIZE {
+        s.wide = a
+        s.tall = b
+    }
+    // The app ends above the keyboard.
+    let low = if kind == ui.engine.EV_RESIZE && b > s.covered { b - s.covered } else { b }
+    s.route(ui.engine.HostEvent { kind, mods, a, b: low, t_ns: now_ns })
     if kind == ui.engine.EV_SCROLL {
         // Asking for a frame also keeps the glide going, so stop asking at the end of the list.
         let gliding = !(ui.engine.wheel_momentum_phase(mods) is .None)
@@ -93,15 +133,47 @@ fn Live.handle(
     }
     if kind == ui.engine.EV_TICK {
         s.surface.inner.shell.core.theme = s.host.model.env.theme()
-        s.surface.frame_with(s.host.model, handle, app.draw)
+        s.surface.step(s.host, handle)
+        s.place_editor()
+        s.surface.show(handle)
+        s.host.focus(mut s.surface.inner.window)
     }
     s.wants()
+}
+
+fn Live.route(mut s: Live, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    for e in s.host.read(ev, false) {
+        s.host.before(e, mut s.surface.inner.window)
+        ui.android.route_with(mut s.surface.inner.window, mut s.host.model, e, app.draw, host.on)
+        if e.kind == ui.engine.EV_SCROLL { s.at_end = !s.surface.inner.window.wants_frame() }
+    }
+}
+
+/// Lays Android's text box over the field in focus.
+fn Live.place_editor(mut s: Live) {
+    let .Some(f) = host.typing(s.surface.inner.window) else { s.field = ui.Id.none(); return }
+    let secret = vein.purpose(f.code) is .Secret
+    // The box has what people typed. The app can have changed it since.
+    let same = f.id == s.field && if secret { vein.dots(s.editor.value) == f.value } else { s.editor.value == f.value }
+    if !same {
+        s.field = f.id
+        s.editor.set(f.value.clone(), f.value.len, f.value.len)
+    }
+    let t = s.host.model.env.colours()
+    s.editor.rgb = vein.hex(t.text)
+    s.editor.hint_rgb = vein.hex(t.muted)
+    s.editor.caret_rgb = .Some(vein.hex(t.accent))
+    s.editor.placeholder = f.hint.clone()
+    // Blood's text box has no keyboard for emails.
+    s.editor.keyboard = match vein.purpose(f.code) { .Text => .Text, .Email => .Plain, .Number => .Number, .Link => .Link, .Secret => .Password }
+    s.editor.action = match vein.enter(f.code) { .Done => .Done, .Next => .Next, .Search => .Search, .Send => .Send, .Go => .Go }
+    let _ = s.surface.overlay(f.id)
 }
 
 /// What the view should do next. It only gets the back button while there is a page to go back to, so
 /// that on the first page Android closes the app.
 fn Live.wants(s: Live) -> u32 {
-    let flags = s.surface.requests(0, false)
+    let flags = s.surface.requests(if s.field.is_none() { 0 } else { 1 }, false)
     if s.host.busy() { flags |= ui.android.REQ_WANTS_FRAME }
     if s.host.model.env.depth() > 0 { flags |= ui.android.REQ_BACK | ui.android.REQ_BACK_PREVIEW }
     flags
