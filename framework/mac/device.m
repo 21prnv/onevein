@@ -6,6 +6,8 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #include <TargetConditionals.h>
+#include <fcntl.h>
+#include <objc/runtime.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #else
@@ -256,6 +258,92 @@ static void picture(NSArray<NSData *> *parts) {
 
 void onevein_look_changed(void) { tell(look()); }
 
+/// The folder where `onevein run` and the app leave things for each other. It is nil in every other app.
+static NSString *live(void) {
+#if TARGET_OS_IPHONE
+    if (![NSBundle.mainBundle pathForResource:@"live" ofType:@"dylib"]) return nil;
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:@"live"];
+#else
+    return NSProcessInfo.processInfo.environment[@"ONEVEIN_LIVE"];
+#endif
+}
+
+/// The name of the version that takes over.
+static NSString *newer;
+
+/// Waits for `onevein run` to say that there is a new version, and asks the app for its state then.
+static void watch(void) {
+    static dispatch_source_t source;
+    NSString *folder = live();
+    if (source || !folder) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    int door = open(folder.fileSystemRepresentation, O_EVTONLY);
+    if (door < 0) return;
+    source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)door, DISPATCH_VNODE_WRITE, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(source, ^{
+        NSString *note = [folder stringByAppendingPathComponent:@"leave"];
+        NSString *name = [NSString stringWithContentsOfFile:note encoding:NSUTF8StringEncoding error:nil];
+        if (!name) return;
+        [NSFileManager.defaultManager removeItemAtPath:note error:nil];
+        newer = name;
+        tell(@[@"leave"]);
+    });
+    dispatch_resume(source);
+}
+
+/// Leaves the state of the app for the version that takes over.
+static void leave(NSData *state) {
+    NSString *folder = live();
+    if (!folder || !newer) return;
+#if TARGET_OS_IPHONE
+    // Nothing that was meant for the old version may reach the new one.
+    for (NSURLSessionTask *task in asked.allValues) [task cancel];
+    for (NSURLSessionTask *task in wanted.allValues) [task cancel];
+    waiting = nil;
+#else
+    NSString *place = [NSString stringWithFormat:@"%@%@", NSApp.active ? @"+" : @"-", NSStringFromRect(NSApp.windows.firstObject.frame)];
+    [place writeToFile:[folder stringByAppendingPathComponent:@"place"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+#endif
+    [pack(@[@"state", state]) writeToFile:[folder stringByAppendingPathComponent:@"state"] atomically:YES];
+#if TARGET_OS_IPHONE
+    [newer writeToFile:[folder stringByAppendingPathComponent:@"current"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:@"OneVeinNew" object:nil]; });
+#endif
+}
+
+#if TARGET_OS_IPHONE
+/// The library with the newest version of the app.
+NSString *onevein_newest(void) {
+    // `leave` is there if a version came before the app was ready to hear about it.
+    NSString *early = [live() stringByAppendingPathComponent:@"leave"], *current = [live() stringByAppendingPathComponent:@"current"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:early]) {
+        [NSFileManager.defaultManager removeItemAtPath:current error:nil];
+        [NSFileManager.defaultManager moveItemAtPath:early toPath:current error:nil];
+    }
+    NSString *name = [NSString stringWithContentsOfFile:current encoding:NSUTF8StringEncoding error:nil];
+    NSString *path = name ? [live() stringByAppendingPathComponent:name] : nil;
+    if (path && [NSFileManager.defaultManager fileExistsAtPath:path]) return path;
+    return [NSBundle.mainBundle pathForResource:@"live" ofType:@"dylib"];
+}
+#else
+/// Puts the window, which does not show yet, where the one of the last version is.
+void onevein_place(void) {
+    NSString *path = live() ? [live() stringByAppendingPathComponent:@"place"] : nil;
+    NSString *place = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+    if (!place) return;
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    if (place.length > 1) [NSApp.windows.firstObject setFrame:NSRectFromString([place substringFromIndex:1]) display:NO];
+    // While someone types in their editor, the window comes back without taking the keyboard.
+    if ([place hasPrefix:@"-"]) {
+        class_replaceMethod(NSApplication.class, @selector(activateIgnoringOtherApps:), imp_implementationWithBlock(^(id app, BOOL all) { (void)app; (void)all; }), "v@:c");
+    }
+    // The old window closes when this one has drawn.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [NSData.data writeToFile:[live() stringByAppendingPathComponent:@"ready"] atomically:YES];
+    });
+}
+#endif
+
 static uint64_t copy(NSData *from, uint8_t *out, size_t room) {
     if (from.length && from.length <= room) memcpy(out, from.bytes, from.length);
     return from.length;
@@ -273,6 +361,16 @@ uint64_t onevein_first(uint8_t *out, size_t room) {
 #endif
     NSMutableData *all = [pack(look()) mutableCopy];
     [all appendData:kept()];
+    watch();
+    // The first call only asks for the length, so what the last version left stays until the second one.
+    static NSData *before;
+    NSString *path = live() ? [live() stringByAppendingPathComponent:@"state"] : nil;
+    if (path && !before) {
+        before = [NSData dataWithContentsOfFile:path];
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    }
+    if (before) [all appendData:before];
+    if (all.length <= room) before = nil;
     return copy(all, out, room);
 }
 
@@ -301,6 +399,10 @@ static void handle(NSArray<NSData *> *parts) {
         picture(parts);
     } else if ([name isEqualToString:@"unwanted"]) {
         [wanted[text(parts, 1)] cancel];
+    } else if ([name isEqualToString:@"state"] && parts.count > 1) {
+        leave(parts[1]);
+    } else if ([name isEqualToString:@"note"]) {
+        NSLog(@"OneVein: %@", text(parts, 1));
     }
 }
 

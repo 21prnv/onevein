@@ -1,0 +1,60 @@
+namespace vein
+
+@derive(std.Json)
+struct Notes { env: Env, words: str = "", old: Option<u32> = .None }
+
+@derive(std.Json)
+struct NewNotes { env: Env, words: str = "", size: u32 = 7 }
+
+test "a new version goes on where the old one was" {
+    let s = Notes { env: Env {}, words: "Milk", old: .Some(3) }
+    s.env.tabs(["list", "settings"])
+    s.env.open("note/4")
+    s.env.scrolls.push(Scroll { id: 9, offset: 120.0, most: 500.0 })
+    s.env.get("a", "https://example.com/a")
+    s.env.get("b", "https://example.com/b")
+    s.env.get("c", "https://example.com/c")
+    let _ = s.env.pretend("a", 200, "[1,2]")
+    let _ = s.env.pretend("b", 404, "gone")
+    let text = std.json.encode(s)
+
+    // The new one has another field, and one less.
+    let old = std.json.decode<NewNotes>(text) catch { _ => { assert false; return } }
+    assert old.words == "Milk" && old.size == 7
+    let env = Env {}
+    env.tabs(["list", "settings"])
+    env.get("a", "https://example.com/a")
+    env.resume(std.mem.replace(mut old.env, Env {}))
+    assert env.path() == "note/4" && env.depth() == 1 && env.tab == 0 && env.scroll(9).offset == 120.0
+    assert env.load("a") is .Waiting && env.body("a") == "[1,2]"
+    assert env.load("b") is .Failed && env.status("b") == 404 && env.load("c") is .Idle
+}
+
+test "a tab that is new or gone does not get in the way" {
+    let old = Env {}
+    old.tabs(["list", "settings"])
+    old.choose(1)
+    old.open("about")
+    let env = Env {}
+    env.tabs(["home", "list", "settings"])
+    env.resume(move old)
+    assert env.tab == 2 && env.path() == "about"
+    let last = Env {}
+    last.tabs(["home"])
+    last.resume(move env)
+    assert last.tab == 0 && last.path() == "home"
+}
+
+test "an app without tabs keeps its pages" {
+    let old = Env {}
+    old.open("task/1")
+    let env = Env {}
+    env.resume(move old)
+    assert env.path() == "task/1" && env.depth() == 1
+}
+
+test "a list keeps its place, also before it was on the screen" {
+    assert Scroll { id: 1, offset: 120.0, most: 500.0 }.rest() == 120.0
+    assert Scroll { id: 1, offset: 520.0, most: 500.0 }.rest() == 500.0
+    assert Scroll { id: 1, offset: 120.0 }.rest() == 120.0 && Scroll { id: 1, offset: -30.0 }.rest() == 0.0
+}

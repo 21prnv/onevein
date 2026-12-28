@@ -26,16 +26,23 @@ static JNIEnv *java(void) {
 }
 
 /// Writes what the app should know before it draws. Returns the length, and writes nothing if `room` is
-/// too small.
+/// too small. What Java says once stays here until there is room for it.
 uint64_t onevein_first(uint8_t *out, size_t room) {
+    static jbyteArray kept;
     JNIEnv *env = java();
     if (!env) return 0;
-    jbyteArray bytes = (*env)->CallStaticObjectMethod(env, device, first_method);
-    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); return 0; }
-    if (!bytes) return 0;
-    jsize length = (*env)->GetArrayLength(env, bytes);
-    if (length > 0 && (size_t)length <= room) (*env)->GetByteArrayRegion(env, bytes, 0, length, (jbyte *)out);
-    (*env)->DeleteLocalRef(env, bytes);
+    if (!kept) {
+        jbyteArray bytes = (*env)->CallStaticObjectMethod(env, device, first_method);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); return 0; }
+        if (!bytes) return 0;
+        kept = (*env)->NewGlobalRef(env, bytes);
+        (*env)->DeleteLocalRef(env, bytes);
+    }
+    jsize length = (*env)->GetArrayLength(env, kept);
+    if ((size_t)length > room) return (uint64_t)length;
+    if (length > 0) (*env)->GetByteArrayRegion(env, kept, 0, length, (jbyte *)out);
+    (*env)->DeleteGlobalRef(env, kept);
+    kept = NULL;
     return (uint64_t)length;
 }
 

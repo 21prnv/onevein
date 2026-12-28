@@ -10,6 +10,7 @@ pub enum Msg {
 }
 
 /// Everything the app remembers.
+@derive(std.Json)
 pub struct State {
     /// What OneVein knows about the device.
     env: vein.Env

@@ -11,6 +11,7 @@ extern service Device {
     fn first(mut out: [u8]) -> u64 = "onevein_first"
     fn next(mut out: [u8]) -> u64 = "onevein_next"
     fn call(messages: [u8]) = "onevein_call"
+    fn place() = "onevein_place"
 }
 
 pub fn main() -> u8 { provide { ui.WindowHost, Device } { run() } }
@@ -22,9 +23,11 @@ fn run() -> u8 needs { ui.WindowHost, Device } {
     let _ = Device.first(mut first)
     let h = host.start(.Mac, first.view_of())
     h.model.env.top = TITLE_BAR
-    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, h.model.env.theme(), .Standard {})
+    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, h.model.env.theme(), .Standard { start_hidden: true })
     if !sh.is_open() { return 2 }
     defer sh.close()
+    Device.place()
+    sh.set_visible(true)
     let w = ui.Scene.new<app.Msg>(WIDTH, HEIGHT)
     let events: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
     let light = h.model.env.theme() is .Light

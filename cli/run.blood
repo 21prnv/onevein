@@ -5,10 +5,10 @@ namespace onevein
 fn run(args: Args) needs { std.sys.Host } fails { Stop } {
     let p = Project.open()?
     match args.target.clone() ?? "mac" {
-        "mac" => run_mac(p)?
+        "mac" => if args.release { run_mac(p)? } else { live_mac(p)? }
         "web" => run_web(p, args)?
-        "ios" => run_ios(p, args.device)?
-        "android" => run_android(p, args.device)?
+        "ios" => run_ios(p, args)?
+        "android" => run_android(p, args)?
         other => { let _ = p.build_for(other)? }
     }
 }
@@ -19,6 +19,46 @@ fn run_mac(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys
     say("${p.name} is open. Close it, or press Ctrl+C, to stop.")
     let out = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..std.sys.command("$app/Contents/MacOS/App") }) catch { e => fail about(e) }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${p.name} stopped with an error." } }
+}
+
+/// Starts the Mac app, and starts every new version in the place of the last one.
+fn live_mac(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let watch = Watch.start()
+    let app = p.build_for("mac", true)?
+    let kit = Kit.open(true)?
+    empty_folder("$LIVE/notes")?
+    let notes = std.sys.Fs.resolve("$LIVE/notes") catch { e => fail about(e) }
+    let running = open_mac(app, notes)?
+    say("${p.name} is open. $HINT")
+    loop {
+        nap(200)
+        let ended = running.try_wait() catch { _ => .None }
+        if ended is .Some(exit) {
+            running.abort()
+            if !(exit is .Code { code: 0 }) { fail Stop { message: "${p.name} stopped with an error." } }
+            return
+        }
+        if !watch.changed() { continue }
+        let start = std.perf.now_ns()
+        try {
+            let _ = p.build_mac(kit)?
+            ask_to_leave(notes, "next")?
+            // Without an answer, the new window still must not take the keyboard.
+            if !appears("$notes/state", 2000) { write("$notes/place", "-")? }
+            for name in ["leave", "ready"] { std.sys.Fs.remove_tree("$notes/$name") catch { e => fail about(e) } }
+            let new = open_mac(app, notes)?
+            let _ = appears("$notes/ready", 3000)
+            std.mem.replace(mut running, move new).abort()
+            updated(start)
+        } catch { Stop { message } => not_updated(message) }
+    }
+}
+
+fn open_mac(app: str, notes: str) -> std.sys.IoChild needs { std.sys.Process } fails { Stop } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    // `env` turns into the app, so stopping it stops the app.
+    let command = std.sys.Command { args: ["ONEVEIN_LIVE=$notes", "$app/Contents/MacOS/App"], ..std.sys.command("/usr/bin/env") }
+    std.sys.spawn_io(command, options) catch { e => fail about(e) }
 }
 
 /// Serves the built site, to this computer only.
@@ -39,23 +79,43 @@ fn run_web(p: Project, args: Args) needs { std.sys.Host } fails { Stop } {
         _ => fail Stop { message: "Port ${args.port} is in use. Pick another with: onevein run web --port ${args.port + 1}" }
     }
     defer std.sys.Net.close_quiet(move listener)
-    let _ = p.build_for("web")?
-    let root = std.sys.Fs.resolve("build/web") catch { e => fail about(e) }
+    let live = !args.release
+    let kit = Kit.open(live)?
+    let watch = Watch.start()
+    let _ = p.build_for("web", live)?
+    let root = std.sys.Fs.resolve("${kit.out()}/web") catch { e => fail about(e) }
+    let version: u64 = 1
+    if live { write("$root/live", "$version")? }
     let url = "http://localhost:${args.port}"
-    say("${p.name} is at $url. Press Ctrl+C to stop.")
+    say("${p.name} is at $url. ${if live { HINT } else { "Press Ctrl+C to stop." }}")
     if args.open { let _ = works("open", [url]) }
     provide { Site(std.path.OsPath.from_str(root)) } {
-        http.serve_on(listener, http.ServeOptions {}, |_| .Continue) catch {
+        http.serve_on(listener, http.ServeOptions { tick_ms: .Some(200) }, |_| {
+            if live && watch.changed() {
+                let start = std.perf.now_ns()
+                try {
+                    let _ = p.build_web(kit)?
+                    // The page asks for this number, and loads again when it is another one.
+                    version += 1
+                    write("$root/live", "$version")?
+                    updated(start)
+                } catch { Stop { message } => not_updated(message) }
+            }
+            .Continue
+        }) catch {
             std.sys.IoError { path, kind } => fail Stop { message: "The web server stopped: ${kind.message()} $path" }
             _ => fail Stop { message: "The web server has two pages at one address." }
         }
     }
 }
 
-fn run_ios(p: Project, wanted: Option<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn run_ios(p: Project, args: Args) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let phones = Phone.list(call("xcrun", ["simctl", "list", "devices", "available"])?)
-    let phone = pick(phones, wanted)?
-    let app = p.build_for("ios")?
+    let phone = pick(phones, args.device)?
+    let live = !args.release
+    let kit = Kit.open(live)?
+    let watch = Watch.start()
+    let app = p.build_for("ios", live)?
     if !phone.on {
         say("Starting ${phone.name}...")
         call("xcrun", ["simctl", "boot", phone.id.clone()])?
@@ -63,8 +123,27 @@ fn run_ios(p: Project, wanted: Option<str>) needs { std.sys.Env, std.sys.Fs, std
     call("xcrun", ["simctl", "bootstatus", phone.id.clone()])?
     let _ = works("open", ["-a", "Simulator"])
     call("xcrun", ["simctl", "install", phone.id.clone(), app.clone()])?
+    // The simulator keeps the app's folders on this computer.
+    let notes = "${call("xcrun", ["simctl", "get_app_container", phone.id.clone(), p.id.clone(), "data"])?.trim()}/tmp/live"
+    empty_folder(notes)?
     call("xcrun", ["simctl", "launch", "--terminate-running-process", phone.id.clone(), p.id.clone()])?
-    say("${p.name} is open on ${phone.name}.")
+    say("${p.name} is open on ${phone.name}.${if live { " $HINT" } else { "" }}")
+    if !live { return }
+    let home = call("xcrun", ["simctl", "get_app_container", phone.id.clone(), p.id.clone(), "app"])?.trim().clone()
+    let version: u64 = 0
+    while true {
+        nap(200)
+        if !watch.changed() { continue }
+        let start = std.perf.now_ns()
+        try {
+            let code = code_ios(kit)?
+            let _ = copy_assets(home)?
+            version += 1
+            copy(code, "$notes/app$version.dylib")?
+            ask_to_leave(notes, "app$version.dylib")?
+            updated(start)
+        } catch { Stop { message } => not_updated(message) }
+    }
 }
 
 /// A simulator, emulator or phone.
@@ -103,7 +182,7 @@ pub fn pick(phones: Vec<Phone>, wanted: Option<str>) -> Phone fails { Stop } {
     best ?? fail Stop { message: "There is no phone to run on. Add one in Xcode or Android Studio." }
 }
 
-fn run_android(p: Project, wanted: Option<str>) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn run_android(p: Project, args: Args) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let sdk = sdk()?
     let adb = "$sdk/platform-tools/adb"
     if !is_there(adb) { fail missing("Android SDK Platform-Tools") }
@@ -111,13 +190,36 @@ fn run_android(p: Project, wanted: Option<str>) needs { std.sys.Clock, std.sys.E
     for name in call("$sdk/emulator/emulator", ["-list-avds"])?.lines() {
         if !name.is_empty() && !phones.any(|x| x.name == name) { phones.push(Phone { name: name.clone(), id: "", on: false }) }
     }
-    let phone = pick(phones, wanted)?
-    let app = p.build_for("android")?
+    let phone = pick(phones, args.device)?
+    let live = !args.release
+    let kit = Kit.open(live)?
+    let watch = Watch.start()
+    let app = p.build_for("android", live)?
     if !phone.on { phone = start_emulator(sdk, adb, phone.name)? }
     say("Installing on ${phone.name}...")
     call(adb, ["-s", phone.id.clone(), "install", "-r", app.clone()])?
-    call(adb, ["-s", phone.id.clone(), "shell", "am", "start", "-W", "-n", "${p.id}/dev.onevein.MainActivity"])?
-    say("${p.name} is open on ${phone.name}.")
+    // A newer version that an earlier run left would come before the one that was installed now.
+    if live { call(adb, ["-s", phone.id.clone(), "shell", "run-as", p.id.clone(), "rm", "-rf", "files/live"])? }
+    call(adb, ["-s", phone.id.clone(), "shell", "am", "start", "-S", "-W", "-n", "${p.id}/dev.onevein.MainActivity"])?
+    say("${p.name} is open on ${phone.name}.${if live { " $HINT" } else { "" }}")
+    if !live { return }
+    let version: u64 = 0
+    // Only the app itself can write in its own folder, so files go through one that everybody can read.
+    let between = "/data/local/tmp/${p.id}"
+    while true {
+        nap(200)
+        if !watch.changed() { continue }
+        let start = std.perf.now_ns()
+        try {
+            let code = code_android(kit)?
+            version += 1
+            call(adb, ["-s", phone.id.clone(), "shell", "rm -rf $between && mkdir -p $between"])?
+            call(adb, ["-s", phone.id.clone(), "push", code, "$between/app$version.so"])?
+            if is_there("assets") { call(adb, ["-s", phone.id.clone(), "push", "assets", "$between/assets"])? }
+            call(adb, ["-s", phone.id.clone(), "shell", "chmod -R a+rX $between && run-as ${p.id} sh -c 'mkdir -p files/live && cd files/live && rm -rf assets && cp -R $between/* . && chmod 500 app$version.so && echo app$version.so > leave.new && mv leave.new leave' && rm -rf $between"])?
+            updated(start)
+        } catch { Stop { message } => not_updated(message) }
+    }
 }
 
 /// The Android phones and emulators that are on.

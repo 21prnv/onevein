@@ -27,6 +27,7 @@ pub enum Msg {
     Vein(vein.Event)
 }
 
+@derive(std.Json)
 pub struct State {
     env: vein.Env
     /// The titles of the tasks people added. Their numbers go on after the made-up ones.

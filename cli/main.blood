@@ -4,12 +4,14 @@ namespace onevein
 const HELP: str = "OneVein: one app for Mac, web, iPhone and Android, written in Blood.
 
   onevein create <folder>          Make a new app
-  onevein run [mac|web|ios|android]    Build the app and open it (mac if you name none)
+  onevein run [mac|web|ios|android]    Build the app, open it, and keep it up to date while you
+                                       change the code (mac if you name none)
   onevein build [mac|web|ios|android]  Build the app (all four if you name none)
   onevein test                     Run the app's tests
 
 Options
   --id com.company.app   create: the app's ID in the stores
+  --release              run: as fast as a finished app, but without live changes
   --device NAME          run: which simulator, emulator or phone to use
   --port 4820            run web: the port to use
   --no-open              run web: do not open the browser
@@ -30,6 +32,7 @@ pub struct Args {
     device: Option<str> = .None
     port: u16 = 4820
     open: bool = true
+    release: bool = false
 }
 
 /// Reads the words in `words`.
@@ -42,6 +45,7 @@ pub fn Args.read(words: Vec<str>) -> Args fails { Stop } {
         match word {
             "-h" | "--help" => return Args {}
             "--no-open" => args.open = false
+            "--release" => args.release = true
             "--id" | "--device" | "--port" => {
                 i += 1
                 if i == words.len() { fail Stop { message: "$word needs a value after it." } }
