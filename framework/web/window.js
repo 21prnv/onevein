@@ -109,9 +109,44 @@ function tell(app, message) {
   draw()
 }
 
+/// How long a server may stay silent, in milliseconds. The other platforms use the same time.
+const PATIENCE = 30_000
+
+/// What stops the requests that still run, by their number.
+const asked = new Map()
+
+/// Sends a request. The browser only lets a page read answers of servers that allow it (CORS).
+async function ask(app, n, method, url, body, headers) {
+  const stop = new AbortController()
+  asked.set(n, stop)
+  let slow = false
+  const clock = setTimeout(() => { slow = true; stop.abort() }, PATIENCE)
+  let answer
+  try {
+    const got = await fetch(url, {
+      method, headers, body: method === 'GET' || !body.length ? undefined : body,
+      signal: stop.signal, credentials: 'omit', cache: 'no-store',
+    })
+    clearTimeout(clock)
+    answer = pack('answer', n, String(got.status), '', new Uint8Array(await got.arrayBuffer()))
+  } catch (e) {
+    clearTimeout(clock)
+    if (stop.signal.aborted && !slow) return
+    console.warn('OneVein: no answer from', url, e)
+    answer = pack('answer', n, '0', slow ? 'slow' : navigator.onLine ? '' : 'offline', '')
+  } finally { asked.delete(n) }
+  tell(app, answer)
+}
+
 /// Does what the app asked for.
 function handle(app, parts) {
   const text = i => new TextDecoder().decode(parts[i])
+  if (text(0) === 'ask') {
+    const headers = []
+    for (let i = 5; i + 1 < parts.length; i += 2) headers.push([text(i), text(i + 1)])
+    ask(app, text(1), text(2), text(3), parts[4], headers)
+  }
+  if (text(0) === 'stop') asked.get(text(1))?.abort()
   if (text(0) === 'keep') keep(text(1), text(2))
   if (text(0) === 'forget') keep(text(1), null)
   if (text(0) === 'look') {

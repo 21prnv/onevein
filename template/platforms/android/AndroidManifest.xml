@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="{{id}}" android:versionCode="{{build}}" android:versionName="{{version}}">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
     <application android:label="{{name}}" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name="dev.onevein.MainActivity" android:exported="true"

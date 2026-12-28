@@ -1,0 +1,94 @@
+namespace vein
+
+@derive(std.Json)
+struct Pet { name: str, legs: u32 }
+
+/// An answer from the device to request `n`.
+fn reply(n: u32, status: u32, why: str, body: str) -> Vec<u8> {
+    let m = Message.new("answer")
+    m.add("$n")
+    m.add("$status")
+    m.add(why)
+    m.add(body)
+    m.pack()
+}
+
+test "a request goes out and its answer comes back" {
+    let e = Env {}
+    assert e.load("pets") is .Idle
+    e.ask("pets", Ask { url: "https://example.com/pets", method: "POST", headers: [("X-Kind", "cat")], body: "{}" })
+    assert e.load("pets") is .Waiting
+    assert e.calls.len() == 1
+    let want = ["ask", "1", "POST", "https://example.com/pets", "{}", "X-Kind", "cat"]
+    for i in 0..want.len() { assert e.calls[0].text(i) == want[i] }
+
+    e.hear(reply(1, 200, "", "[{\"name\":\"Tom\",\"legs\":4,\"age\":3}]").view_of())
+    assert e.load("pets") is .Done && e.status("pets") == 200 && e.trouble("pets") == ""
+    assert e.answered == [ui.key("pets").bits]
+    let .Some(pets) = e.json<Vec<Pet>>("pets") else { assert false; return }
+    assert pets.len() == 1 && pets[0].name == "Tom" && pets[0].legs == 4
+    assert e.json<Pet>("pets") is .None
+    assert Event.Answer(e.answered[0]).answers("pets") && !Event.Answer(e.answered[0]).answers("cars")
+    assert !Event.Back.answers("pets")
+}
+
+test "only the last request under a name counts" {
+    let e = Env {}
+    e.get("find", "https://example.com/?q=c")
+    e.get("find", "https://example.com/?q=ca")
+    assert e.calls.len() == 3 && e.calls[1].text(0) == "stop" && e.calls[1].text(1) == "1"
+    e.hear(reply(1, 200, "", "old").view_of())
+    assert e.load("find") is .Waiting && e.answered.is_empty()
+    e.hear(reply(2, 200, "", "new").view_of())
+    assert e.body("find") == "new"
+    // Nobody waits for a second answer.
+    e.hear(reply(2, 200, "", "again").view_of())
+    assert e.body("find") == "new" && e.answered.len() == 1
+}
+
+test "a cancelled request is gone" {
+    let e = Env {}
+    e.get("a", "https://example.com/a")
+    e.get("b", "https://example.com/b")
+    e.cancel("a")
+    e.hear(reply(1, 200, "", "a").view_of())
+    e.hear(reply(2, 200, "", "b").view_of())
+    assert e.load("a") is .Idle && e.body("a") == ""
+    assert e.load("b") is .Done && e.body("b") == "b"
+}
+
+test "a failure keeps the last answer and says what is wrong" {
+    let e = Env {}
+    e.get("news", "https://example.com/news")
+    e.hear(reply(1, 200, "", "monday").view_of())
+    e.get("news", "https://example.com/news")
+    e.hear(reply(2, 0, "offline", "").view_of())
+    assert e.load("news") is .Failed && e.status("news") == 0
+    assert e.trouble("news") == "There is no internet connection."
+    assert e.body("news") == "monday"
+    e.get("news", "https://example.com/news")
+    e.hear(reply(3, 404, "", "not here").view_of())
+    assert e.trouble("news") == "The server could not do that (404)."
+    assert e.body("news") == "not here"
+}
+
+test "a test can answer for the server" {
+    let e = Env {}
+    e.get("pets", "https://example.com/pets")
+    assert e.pretend("pets", 200, "[]").answers("pets")
+    assert e.load("pets") is .Done && e.body("pets") == "[]" && e.answered.is_empty()
+    e.get("pets", "https://example.com/pets")
+    let _ = e.pretend("pets", 0, "")
+    assert e.trouble("pets") == "The server could not be reached."
+}
+
+test "bytes that are not text stay as they are" {
+    let m = Message { parts: [std.bytes.of_str("answer"), std.bytes.of_str("7"), [255, 0, 254]] }
+    let got = unpack(m.pack().view_of())
+    assert got.len() == 1 && got[0].number(1) == 7 && got[0].number(0) == 0
+    assert got[0].part(2) == [255u8, 0, 254] && got[0].text(2) == "" && got[0].part(3).is_empty()
+}
+
+test "any text can go in an address" {
+    assert encoded("a b&c=ö/?") == "a%20b%26c%3D%C3%B6%2F%3F"
+}

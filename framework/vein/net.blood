@@ -1,0 +1,163 @@
+/// Requests over the internet. `Env.get` starts one, and the app goes on while it runs. `Env.load` tells
+/// how far it is. Once the answer is there, the app gets an event that `Event.answers` tells apart, and
+/// `Env.body` and `Env.json` read what the server sent.
+namespace vein
+
+/// How far a request is.
+@derive(Copy, Eq, Show)
+pub enum Load {
+    /// The app did not ask for this yet.
+    Idle
+    Waiting
+    /// The server sent what the app asked for.
+    Done
+    /// The server said no, or no answer came. `Env.trouble` says why.
+    Failed
+}
+
+/// What to ask a server for.
+pub struct Ask {
+    url: str
+    method: str = "GET"
+    /// Names with their values, such as ("Authorization", "Bearer abc").
+    headers: Vec<(str, str)> = []
+    /// What to send along. A GET sends none.
+    body: str = ""
+}
+
+/// One request, and what came back for it.
+pub struct Request {
+    key: str
+    /// The device sends this number back with the answer. An answer to an older request is dropped.
+    n: u32
+    load: Load = .Waiting
+    status: u32 = 0
+    /// Why no answer came: "offline", "slow" or nothing.
+    why: str = ""
+    body: Vec<u8> = []
+}
+
+/// Asks for what is at `url`. `key` is the app's own name for it. Asking again under the same name drops
+/// a request that still runs, and the last answer stays until the new one is there.
+pub fn Env.get(mut e: Env, key: str, url: str) { e.ask(key, Ask { url: url.clone() }) }
+
+/// Sends any other request, such as one that stores something: `Ask { method: "POST", .. }`.
+pub fn Env.ask(mut e: Env, key: str, what: Ask) {
+    e.stop(key)
+    e.asked += 1
+    let n = e.asked
+    let new = true
+    for i in 0..e.requests.len() {
+        if e.requests[i].key != key { continue }
+        e.requests[i].n = n
+        e.requests[i].load = .Waiting
+        new = false
+    }
+    if new { e.requests.push(Request { key: key.clone(), n }) }
+    let m = Message.new("ask")
+    m.add("$n")
+    m.add(what.method)
+    m.add(what.url)
+    m.add(what.body)
+    for (name, value) in what.headers { m.add(name); m.add(value) }
+    e.calls.push(move m)
+}
+
+/// `text` as it can stand in an address, such as "https://example.com/find?q=${vein.encoded(words)}".
+pub fn encoded(text: str) -> str {
+    let out = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// Drops the request `key` and its answer.
+pub fn Env.cancel(mut e: Env, key: str) {
+    e.stop(key)
+    for i in 0..e.requests.len() {
+        if e.requests[i].key != key { continue }
+        let _ = e.requests.remove(i) catch { _ => return }
+        return
+    }
+}
+
+/// How far the request `key` is.
+pub fn Env.load(e: Env, key: str) -> Load {
+    for r in e.requests { if r.key == key { return r.load } }
+    .Idle
+}
+
+/// The text the server sent for `key`. It is empty if nothing came, or if it was not text. This makes a
+/// copy, so use it once, in the app's `on`, and not in every frame.
+pub fn Env.body(e: Env, key: str) -> str {
+    for r in e.requests {
+        if r.key != key { continue }
+        let text = std.text.from_utf8_slice(r.body.view_of()) catch { _ => return "" }
+        return text.clone()
+    }
+    ""
+}
+
+/// What the server sent for `key`, read as JSON. `T` needs `@derive(std.Json)`, and only has to have the
+/// parts the app uses. It is `.None` if the text does not fit `T`.
+pub fn Env.json<T: std.Json>(e: Env, key: str) -> Option<T> {
+    let got = std.json.decode<T>(e.body(key)) catch { _ => return .None }
+    .Some(move got)
+}
+
+/// The number the server answered with, such as 200 or 404. It is 0 if no answer came.
+pub fn Env.status(e: Env, key: str) -> u32 {
+    for r in e.requests { if r.key == key { return r.status } }
+    0
+}
+
+/// Why the request `key` failed, in a sentence for the user. It is empty if it did not.
+pub fn Env.trouble(e: Env, key: str) -> str {
+    for r in e.requests {
+        if r.key != key || !(r.load is .Failed) { continue }
+        if r.status > 0 { return "The server could not do that (${r.status})." }
+        return match r.why {
+            "offline" => "There is no internet connection."
+            "slow" => "The server took too long to answer."
+            _ => "The server could not be reached."
+        }
+    }
+    ""
+}
+
+/// Whether the answer to the request `key` just came in, good or bad.
+pub fn Event.answers(e: Event, key: str) -> bool { e is .Answer(id) && id == ui.key(key).bits }
+
+/// Pretends that the server answered `key` with `status` and `body`, for tests. The status 0 means that
+/// no answer came. Then pass the event it returns to the app.
+pub fn Env.pretend(mut e: Env, key: str, status: u32, body: str) -> Event {
+    for i in 0..e.requests.len() {
+        if e.requests[i].key == key { let _ = e.answer(e.requests[i].n, status, "", std.bytes.of_str(body)) }
+    }
+    e.answered.clear()
+    .Answer(ui.key(key).bits)
+}
+
+/// Takes the answer to request `n`. Returns whether the app still waits for it.
+fn Env.answer(mut e: Env, n: u32, status: u32, why: str, move body: Vec<u8>) -> bool {
+    for i in 0..e.requests.len() {
+        if e.requests[i].n != n || !(e.requests[i].load is .Waiting) { continue }
+        e.requests[i].load = if status >= 200 && status < 300 { .Done } else { .Failed }
+        e.requests[i].status = status
+        e.requests[i].why = why.clone()
+        // Without an answer, the last one is still the best there is.
+        if status > 0 { e.requests[i].body = move body }
+        e.answered.push(ui.key(e.requests[i].key).bits)
+        return true
+    }
+    false
+}
+
+/// Tells the device to stop working on `key`.
+fn Env.stop(mut e: Env, key: str) {
+    for i in 0..e.requests.len() {
+        if e.requests[i].key != key || !(e.requests[i].load is .Waiting) { continue }
+        let m = Message.new("stop")
+        m.add("${e.requests[i].n}")
+        e.calls.push(move m)
+    }
+}

@@ -90,6 +90,61 @@ static void keep(NSString *key, NSString *value) {
     [NSUserDefaults.standardUserDefaults setObject:all forKey:KEPT];
 }
 
+/// How long a server may stay silent, in seconds. The other platforms use the same time.
+static const NSTimeInterval PATIENCE = 30;
+
+/// The requests that still run, by their number.
+static NSMutableDictionary<NSString *, NSURLSessionTask *> *asked;
+
+/// Requests keep no cookies and no copies, as on the other platforms.
+static NSURLSession *session(void) {
+    static NSURLSession *one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *how = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        how.timeoutIntervalForRequest = PATIENCE;
+        how.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+        how.HTTPShouldSetCookies = NO;
+        how.URLCache = nil;
+        asked = [NSMutableDictionary dictionary];
+        one = [NSURLSession sessionWithConfiguration:how delegate:nil delegateQueue:NSOperationQueue.mainQueue];
+    });
+    return one;
+}
+
+/// Why no answer came, as `Env.trouble` knows it.
+static NSString *why(NSError *error) {
+    switch (error.code) {
+        case NSURLErrorNotConnectedToInternet: case NSURLErrorDataNotAllowed: case NSURLErrorInternationalRoamingOff: return @"offline";
+        case NSURLErrorTimedOut: return @"slow";
+        default: return @"";
+    }
+}
+
+/// Sends a request. Its parts are its number, method, address and body, then names and values of headers.
+static void ask(NSArray<NSData *> *parts) {
+    NSString *n = text(parts, 1), *method = text(parts, 2);
+    NSURL *url = [NSURL URLWithString:text(parts, 3)];
+    if (![@[@"https", @"http"] containsObject:url.scheme.lowercaseString ?: @""]) {
+        NSLog(@"OneVein: %@ is not a web address", text(parts, 3));
+        tell(@[@"answer", n, @"0", @"", @""]);
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = method;
+    if (parts[4].length && ![method isEqualToString:@"GET"]) request.HTTPBody = parts[4];
+    for (NSUInteger i = 5; i + 1 < parts.count; i += 2) [request setValue:text(parts, i + 1) forHTTPHeaderField:text(parts, i)];
+    NSURLSessionTask *task = [session() dataTaskWithRequest:request completionHandler:^(NSData *body, NSURLResponse *answer, NSError *error) {
+        [asked removeObjectForKey:n];
+        if (error.code == NSURLErrorCancelled) return;
+        if (error) NSLog(@"OneVein: no answer from %@: %@", url.host, error.localizedDescription);
+        NSInteger status = error ? 0 : ((NSHTTPURLResponse *)answer).statusCode;
+        tell(@[@"answer", n, @(status).stringValue, error ? why(error) : @"", error || !body ? NSData.data : body]);
+    }];
+    asked[n] = task;
+    [task resume];
+}
+
 void onevein_look_changed(void) { tell(look()); }
 
 static uint64_t copy(NSData *from, uint8_t *out, size_t room) {
@@ -129,6 +184,10 @@ static void handle(NSArray<NSData *> *parts) {
         keep(text(parts, 1), text(parts, 2));
     } else if ([name isEqualToString:@"forget"]) {
         keep(text(parts, 1), nil);
+    } else if ([name isEqualToString:@"ask"] && parts.count > 4) {
+        ask(parts);
+    } else if ([name isEqualToString:@"stop"]) {
+        [asked[text(parts, 1)] cancel];
     }
 }
 

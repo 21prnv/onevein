@@ -141,6 +141,10 @@ pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg
     h.model.env.note(ev)
     if ev.kind == ui.engine.EV_TICK && h.model.env.tick(ev.t_ns) { w.invalidate() }
     if h.model.env.moving() != was { w.invalidate() }
+    // The app hears of an answer through its own `on`, like of a tap.
+    for id in std.mem.replace(mut h.model.env.answered, []) {
+        w.later.push(ui.engine.Later<app.Msg> { due_ns: 0, msg: .Vein(.Answer(id)) })
+    }
 }
 
 /// Runs after `ev` was routed. `changed` is whether that changed the screen. A glide that has nothing
