@@ -1,0 +1,33 @@
+/// Where the device is. It is asked once for every `Env.locate`, and never in between.
+namespace vein
+
+/// How well the app has to know it.
+@derive(Copy, Eq, Show)
+pub enum Aim {
+    /// The part of town, about a kilometre or two. It is quick, and enough for the weather or for shops.
+    Area
+    /// As exact as the device can. It can take many seconds, and people are less willing to allow it.
+    Spot
+}
+
+/// A place on earth, in degrees. South and west are below zero.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Place {
+    lat: f64
+    lon: f64
+    /// The device is at most this many metres away from it, as far as it knows.
+    within: f64
+}
+
+/// Finds out where the device is. The first time, the device asks the user whether the app may know. The app
+/// gets an event that `Event.answers` tells apart by `key`, and then `Env.place` has the answer.
+pub fn Env.locate(mut e: Env, key: str, aim: Aim) {
+    let n = e.begin(key)
+    let m = Message.new("locate")
+    m.add("$n")
+    m.add(if aim is .Spot { "spot" } else { "area" })
+    e.calls.push(move m)
+}
+
+/// The place `Env.locate` found for `key`. If it is `.None`, `Env.trouble` says why.
+pub fn Env.place(e: Env, key: str) -> Option<Place> { if e.load(key) is .Done { e.json<Place>(key) } else { .None } }

@@ -1,0 +1,24 @@
+namespace vein
+
+test "the device says where it is" {
+    let e = Env {}
+    e.locate("here", .Area)
+    assert e.calls[0].text(0) == "locate" && e.calls[0].text(1) == "1" && e.calls[0].text(2) == "area"
+    assert e.place("here") is .None && e.load("here") is .Waiting
+    e.hear(reply(1, 200, "", "{\"lat\":-33.8688,\"lon\":151.2093,\"within\":65}").view_of())
+    let .Some(p) = e.place("here") else { assert false; return }
+    assert p.lat == -33.8688 && p.lon == 151.2093 && p.within == 65.0 && e.answered.len() == 1
+    e.locate("here", .Spot)
+    assert e.calls[e.calls.len() - 1].text(2) == "spot"
+}
+
+test "the user reads why the place is not known" {
+    let e = Env {}
+    let n = 0u32
+    for (why, word) in [("not allowed", "settings"), ("off", "turned off"), ("no place", "not be found")] {
+        e.locate("here", .Area)
+        n += 1
+        e.hear(reply(n, 0, why, "").view_of())
+        assert e.place("here") is .None && e.trouble("here").contains(word)
+    }
+}

@@ -5,6 +5,7 @@ import { QUAD_OVERLAY } from './abi.js'
 import { decodeHalf } from './render.js'
 import { openWindow as open } from './blood_window.js'
 import * as photos from './photo.js'
+import * as places from './place.js'
 export * from './blood_window.js'
 
 const DOWN_MOVE_UP = [4, 3, 5]
@@ -307,6 +308,9 @@ function handle(app, parts) {
   if (text(0) === 'buzz') navigator.vibrate?.(FEELS[text(1)])
   if (text(0) === 'photo') {
     photos.ask(text(2) === 'camera').then(({ name, why }) => tell(app, pack('picked', text(1), name ? '200' : '0', why ?? '', name ?? '')))
+  }
+  if (text(0) === 'locate') {
+    places.find(text(2) === 'spot').then(({ place, why }) => tell(app, pack('answer', text(1), place ? '200' : '0', why ?? '', place ?? '')))
   }
   if (text(0) === 'discard') photos.discard(text(1))
   if (text(0) === 'note') console.info('OneVein:', text(1))

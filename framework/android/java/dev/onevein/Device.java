@@ -110,6 +110,7 @@ final class Device {
             case "copy": activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text(parts, 1))); break;
             case "buzz": buzz(text(parts, 1)); break;
             case "photo": Photo.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("camera")); break;
+            case "locate": Place.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("spot")); break;
             case "discard": discard(text(parts, 1)); break;
             case "state": Live.leave(activity, parts.get(1)); break;
             case "note": Log.i("OneVein", text(parts, 1)); break;

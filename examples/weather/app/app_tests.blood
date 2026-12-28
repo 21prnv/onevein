@@ -51,3 +51,12 @@ test "days have the right names" {
     assert weekday("2026-12-28") == "Monday" && weekday("2024-02-29") == "Thursday" && weekday("2027-01-01") == "Friday"
     assert weekday("soon") == "soon"
 }
+
+test "the weather where the user is" {
+    let s = State.new(vein.Env {})
+    tell(mut s, .Here)
+    let answer = s.env.pretend("here", 200, "{\"lat\":52.37214,\"lon\":-4.90041,\"within\":1400}")
+    tell(mut s, .Vein(answer))
+    let .Some(place) = s.place else { assert false; return }
+    assert place.latitude == 52.37 && place.longitude == -4.9 && s.env.load("weather") is .Waiting
+}

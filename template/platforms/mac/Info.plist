@@ -8,5 +8,6 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{{version}}</string>
 <key>CFBundleVersion</key><string>{{build}}</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>{{name}} uses your location when you ask for something near you.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

@@ -6,6 +6,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #import "photo.h"
+#import "place.h"
 #include <TargetConditionals.h>
 #include <fcntl.h>
 #include <objc/runtime.h>
@@ -498,6 +499,11 @@ static void handle(NSArray<NSData *> *parts) {
         clip(text(parts, 1));
     } else if ([name isEqualToString:@"buzz"]) {
         buzz(text(parts, 1));
+    } else if ([name isEqualToString:@"locate"]) {
+        NSString *n = text(parts, 1);
+        onevein_locate([text(parts, 2) isEqualToString:@"spot"], ^(NSString *place, NSString *why) {
+            tell(@[@"answer", n, place ? @"200" : @"0", why, place ?: @""]);
+        });
     } else if ([name isEqualToString:@"photo"]) {
         photo(parts);
     } else if ([name isEqualToString:@"discard"]) {

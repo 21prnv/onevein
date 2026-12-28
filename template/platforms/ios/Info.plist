@@ -15,6 +15,7 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>MinimumOSVersion</key><string>17.4</string>
 <key>NSCameraUsageDescription</key><string>{{name}} uses the camera when you take a photo.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>{{name}} uses your location when you ask for something near you.</string>
 <key>UILaunchScreen</key><dict/>
 <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
