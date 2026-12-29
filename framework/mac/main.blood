@@ -1,8 +1,6 @@
 /// Runs the app in a Mac window.
 namespace mac
 
-const WIDTH: f32 = 420.0
-const HEIGHT: f32 = 760.0
 /// The Mac draws its window buttons over the top of the page.
 const TITLE_BAR: f32 = 20.0
 
@@ -14,70 +12,20 @@ extern service Device {
     fn place() = "onevein_place"
 }
 
-pub fn main() -> u8 { provide { ui.WindowHost, Device } { run() } }
-
-fn run() -> u8 needs { ui.WindowHost, Device } {
-    let first = host.room(0)
-    // The first call only tells the size.
-    first = host.room(Device.first(mut first))
-    let _ = Device.first(mut first)
-    let h = host.start(.Mac, first.view_of())
-    h.model.env.top = TITLE_BAR
-    let sh = ui.Window.open(WIDTH, HEIGHT, NAME, h.model.env.theme(), .Standard { start_hidden: true })
-    if !sh.is_open() { return 2 }
-    defer sh.close()
-    Device.place()
-    sh.set_visible(true)
-    let w = ui.Scene.new<app.Msg>(WIDTH, HEIGHT)
-    let events: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
-    let light = h.model.env.theme() is .Light
-    loop {
-        let news = host.room(0)
-        let size = Device.next(mut news)
-        if size > 0 {
-            news = host.room(size)
-            let _ = Device.next(mut news)
-            h.model.env.hear(news.view_of())
-            h.hang_pictures(sh.host_handle())
-            h.write(mut w, app.draw)
-            w.invalidate()
-        }
-        if light != (h.model.env.theme() is .Light) {
-            light = !light
-            let _ = sh.set_theme(h.model.env.theme())
-        }
-        let kind = w.step_host_with(h.model, mut sh, app.draw)
-        let active = w.wants_frame() || h.busy()
-        if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
-            let _ = sh.present(mut w, kind, active)
-        }
-        h.settle(mut w)
-        if w.quit { return 0 }
-        let calls = h.calls()
-        if calls.len() > 0 { Device.call(calls.view_of()) }
-        let n = sh.poll_window(wait_ms(w, h.busy()), mut events, mut w, ui.OutlineText {})
-        for i in 0..n { if !route(mut h, mut w, mut sh, events[i]) { return 0 } }
-        // A turn is one frame, so scrolls that came in during it go to the app now.
-        for ev in h.queue.take() { if !send(mut h, mut w, mut sh, ev) { return 0 } }
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Device } {
+        let first = host.room(0)
+        // The first call only tells the size.
+        first = host.room(Device.first(mut first))
+        let _ = Device.first(mut first)
+        host.open_window(.Mac, NAME, first.view_of(), TITLE_BAR, { _ => Device.place() }, { _, calls => turn(calls) })
     }
 }
 
-/// How long the window may sleep before there is something to do.
-fn wait_ms(w: ui.Scene<app.Msg>, busy: bool) -> u64 {
-    if busy || w.wants_frame_now() { return 16 }
-    let .Some(due) = w.next_deadline_ns() else { return 60_000 }
-    if due <= w.now_ns { 0 } else { (due - w.now_ns) / 1_000_000 + 1 }
-}
-
-/// Returns false when the window should close.
-fn route(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
-    for e in h.read(w, ev, w.is_dragging()) { if !send(mut h, mut w, mut sh, e) { return false } }
-    true
-}
-
-fn send(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
-    let to = h.before(ev, mut w)
-    let alive = ui.engine.route_event_step_with(mut sh, to, mut w, mut h.model, app.draw, host.on)
-    h.after(ev, w.wants_frame())
-    alive
+fn turn(calls: [u8]) -> Vec<u8> needs { Device } {
+    if calls.len > 0 { Device.call(calls) }
+    let news = host.room(0)
+    news = host.room(Device.next(mut news))
+    if news.len() > 0 { let _ = Device.next(mut news) }
+    news
 }

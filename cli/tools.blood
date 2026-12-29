@@ -13,6 +13,9 @@ fn home() -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     std.path.parent(bin) catch { _ => "." }
 }
 
+/// The platform of the computer this runs on.
+fn native() -> str { if std.os.windows() { "windows" } else if std.os.linux() { "linux" } else { "mac" } }
+
 fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
 
 fn write(path: str, text: str) needs { std.sys.Fs } fails { Stop } { put(path, std.bytes.of_str(text))? }
@@ -84,6 +87,25 @@ fn attempt(program: str, args: Vec<str>, folder: str = "") -> std.sys.Output nee
     std.sys.Process.run_status(std.sys.Command { args: args.clone(), cwd: folder.clone(), ..std.sys.command(program) })?
 }
 
+/// Everything in this program's environment, with `settings` such as `BLOOD_CC=clang` in place of what has the
+/// same name.
+fn environment(settings: Vec<str>) -> Option<Vec<str>> needs { std.sys.Env } {
+    if settings.len() == 0 { return .None }
+    let all: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() { if !settings.any(|s| s.starts_with("$key=")) { all.push("$key=$value") } }
+    for s in settings { all.push(s.clone()) }
+    .Some(all)
+}
+
+/// Opens an address in the user's browser.
+fn open_link(url: str) needs { std.sys.Process } {
+    let _ = match native() {
+        "mac" => works("open", [url.clone()])
+        "linux" => works("xdg-open", [url.clone()])
+        _ => works("rundll32", ["url.dll,FileProtocolHandler", url.clone()])
+    }
+}
+
 /// Whether `program` starts and ends well.
 fn works(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
     let out = attempt(program, args) catch { _ => return false }
@@ -96,15 +118,13 @@ fn blood(settings: Vec<str>, args: Vec<str>, folder: str = "") -> str needs { st
     let program = if works("blood", ["-V"]) { "blood" } else if is_there(mine) { mine } else {
         fail Stop { message: "Blood is not installed. Get version 0.0.25 from github.com/anomalyco/blood/releases" }
     }
-    let all = settings.clone()
-    all.push(program)
-    for a in args { all.push(a.clone()) }
-    let out = attempt("env", all, folder) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
+    let command = std.sys.Command { args: args.clone(), cwd: folder.clone(), env: environment(settings), ..std.sys.command(program) }
+    let out = std.sys.Process.run_status(command) catch { e => fail Stop { message: "Could not start Blood: ${e.kind.message()}" } }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${out.stdout}${out.stderr}\nBlood could not finish. The reason is above." } }
     out.stdout
 }
 
-fn user_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
+fn user_home() -> str needs { std.sys.Env } { std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "." }
 
 /// The entry with the highest version number in `names`, such as `36.1.0` or `android-36`.
 pub fn newest(names: Vec<str>) -> Option<str> {

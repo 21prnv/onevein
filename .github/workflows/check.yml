@@ -29,14 +29,38 @@ jobs:
           echo "$BLOOD_LINUX  blood.tar.gz" | sha256sum -c
           mkdir "$RUNNER_TEMP/blood" && tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood" && rm blood.tar.gz
           dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
-          sudo apt-get update -q && sudo apt-get install -qy clang-19 lld-19
+      # The packages are the ones that `onevein build linux` asks for. The rest is a screen without a monitor.
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang-19 lld-19 curl unzip libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig-dev libfreetype-dev \
+            xvfb xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core x11-utils
           echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
-      - run: blood --version && clang-19 --version && nproc && ls /usr/bin/*lld* /usr/bin/wasm-ld* || true
       - run: blood pkg fetch
       - run: blood build onevein.main -o bin/onevein
-      - run: blood test cli
-      - run: ../../bin/onevein test
-        working-directory: examples/tasks
+      - name: Test and build at the same time
+        run: |
+          blood test cli & cli=$!
+          (cd examples/weather && ../../bin/onevein test) & tests=$!
+          (cd examples/tasks && ../../bin/onevein build linux && find build/linux -type f | xargs ls -la)
+          wait $cli && wait $tests
+      - name: See it
+        run: |
+          Xvfb :9 -screen 0 1280x900x24 > /dev/null 2>&1 &
+          export DISPLAY=:9 XDG_RUNTIME_DIR=$RUNNER_TEMP
+          mkdir -p shots; sleep 1
+          (cd examples/tasks/build/linux/Tasks && ./tasks > "$GITHUB_WORKSPACE/shots/tasks.log" 2>&1 & echo $! > "$RUNNER_TEMP/pid")
+          sleep 5
+          import -window root shots/tasks.png || true
+          xwininfo -root -tree | head -20
+          cat shots/tasks.log
+          kill "$(cat "$RUNNER_TEMP/pid")"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux
+          path: shots
 
   windows:
     runs-on: windows-2025

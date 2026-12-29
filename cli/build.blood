@@ -2,7 +2,7 @@
 /// a build makes goes in `build/.work`.
 namespace onevein
 
-const PLATFORMS: [str; 4] = ["mac", "web", "ios", "android"]
+const PLATFORMS: [str; 5] = ["mac", "web", "ios", "android", "linux"]
 const OLDEST_IOS: str = "17.4"
 const OLDEST_ANDROID: str = "28"
 
@@ -12,16 +12,29 @@ fn build(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.S
     if args.target is .Some(platform) { let _ = p.build_for(platform)?; return }
     let failed: Vec<str> = []
     for platform in PLATFORMS {
+        if is_elsewhere(platform) { continue }
         try { let _ = p.build_for(platform)? } catch { Stop { message } => { say(message); failed.push(platform.clone()) } }
     }
     if failed.len() > 0 { fail Stop { message: "Could not build for: ${std.text.join(failed, ", ")}" } }
 }
 
+/// Whether `platform` needs another kind of computer than this one.
+fn is_elsewhere(platform: str) -> bool {
+    match platform {
+        "mac" | "ios" => native() != "mac"
+        "linux" => native() != "linux"
+        _ => false
+    }
+}
+
 /// Builds for `platform` and returns the path of the finished app. A `live` one is for `onevein run`: it is
 /// not as fast, builds in about a second, and takes new versions of itself while it runs.
 fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    if !(platform is "mac" | "web" | "ios" | "android") {
-        fail Stop { message: "There is no platform \"$platform\". Pick mac, web, ios or android." }
+    if !PLATFORMS.any(|name| name == platform) {
+        fail Stop { message: "There is no platform \"$platform\". Pick mac, linux, web, ios or android." }
+    }
+    if is_elsewhere(platform) {
+        fail Stop { message: if platform == "linux" { "A Linux app is built on Linux. GitHub does it for free: see \"Linux\" in OneVein's README." } else { "Building for $platform needs a Mac." } }
     }
     say("Building ${p.name} for $platform...")
     let start = std.perf.now_ns()
@@ -30,14 +43,24 @@ fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs
     empty_folder("${kit.out()}/$platform")?
     new_folder("build/.work/$platform")?
     let made = match platform {
-        "mac" => p.build_mac(kit)?
         "web" => p.build_web(kit)?
         "ios" => p.build_ios(kit)?
-        _ => p.build_android(kit)?
+        "android" => p.build_android(kit)?
+        _ => p.build_native(kit)?
     }
     let tenths = (std.perf.now_ns() - start) / 100_000_000
     say("Built $made in ${tenths / 10}.${tenths % 10} s")
     made
+}
+
+/// Builds for the computer this runs on.
+fn Project.build_native(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    if native() == "linux" { p.build_linux(kit)? } else { p.build_mac(kit)? }
+}
+
+/// The program to start, of the app that `build_native` made in `app`.
+fn Project.program(p: Project, app: str) -> str {
+    if native() == "linux" { "$app/${p.short()}" } else { "$app/Contents/MacOS/App" }
 }
 
 /// Where Blood's own platform code is on this computer.

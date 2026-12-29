@@ -1,0 +1,75 @@
+/// The window of an app on a computer.
+namespace host
+
+const WIDTH: f32 = 420.0
+const HEIGHT: f32 = 760.0
+
+/// Opens a window called `name` and runs the app in it until it closes. `first` holds messages with what the app
+/// should know before it draws, and `top` is how much of the page the window's own buttons cover. `place` runs
+/// once the window is there, before it shows. `turn` runs before every frame: it does what the app asked for, and
+/// returns messages for the app.
+pub fn open_window(
+    platform: vein.Platform, name: str, first: [u8], top: f32, place: |ui.Window| -> (), turn: |ui.Window, [u8]| -> Vec<u8>,
+) -> u8 needs { ui.WindowHost } {
+    let h = start(platform, first)
+    h.model.env.top = top
+    let sh = ui.Window.open(WIDTH, HEIGHT, name, h.model.env.theme(), .Standard { start_hidden: true })
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    place(sh)
+    sh.set_visible(true)
+    let w = ui.Scene.new<app.Msg>(WIDTH, HEIGHT)
+    let events: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    let light = h.model.env.theme() is .Light
+    let calls = h.calls()
+    loop {
+        let news = turn(sh, calls.view_of())
+        if news.len() > 0 {
+            h.model.env.hear(news.view_of())
+            h.hang_pictures(sh.host_handle())
+            h.write(mut w, app.draw)
+            w.invalidate()
+        }
+        if light != (h.model.env.theme() is .Light) {
+            light = !light
+            let _ = sh.set_theme(h.model.env.theme())
+        }
+        let kind = w.step_host_with(h.model, mut sh, app.draw)
+        let active = w.wants_frame() || h.busy()
+        if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+            let _ = sh.present(mut w, kind, active)
+        }
+        h.settle(mut w)
+        if w.quit { return 0 }
+        calls = h.calls()
+        let wait = if calls.len() > 0 { 0 } else { wait_ms(w, h.busy()) }
+        let n = sh.poll_window(wait, mut events, mut w, ui.OutlineText {})
+        for i in 0..n {
+            // The user may have changed the colours of the computer while they were in another window.
+            if events[i].kind == ui.engine.EV_FOCUS { h.model.env.calls.push(vein.Message.new("front")) }
+            if !h.route(mut w, mut sh, events[i]) { return 0 }
+        }
+        // A turn is one frame, so scrolls that came in during it go to the app now.
+        for ev in h.queue.take() { if !h.send(mut w, mut sh, ev) { return 0 } }
+    }
+}
+
+/// How long the window may sleep before there is something to do.
+fn wait_ms(w: ui.Scene<app.Msg>, busy: bool) -> u64 {
+    if busy || w.wants_frame_now() { return 16 }
+    let .Some(due) = w.next_deadline_ns() else { return 60_000 }
+    if due <= w.now_ns { 0 } else { (due - w.now_ns) / 1_000_000 + 1 }
+}
+
+/// Returns false when the window should close.
+fn Host.route(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    for e in h.read(w, ev, w.is_dragging()) { if !h.send(mut w, mut sh, e) { return false } }
+    true
+}
+
+fn Host.send(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    let to = h.before(ev, mut w)
+    let alive = ui.engine.route_event_step_with(mut sh, to, mut w, mut h.model, app.draw, on)
+    h.after(ev, w.wants_frame())
+    alive
+}

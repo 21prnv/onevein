@@ -4,31 +4,31 @@ namespace onevein
 /// Runs `onevein run`.
 fn run(args: Args) needs { std.sys.Host } fails { Stop } {
     let p = Project.open()?
-    match args.target.clone() ?? "mac" {
-        "mac" => if args.release { run_mac(p)? } else { live_mac(p)? }
+    let target = args.target.clone() ?? native()
+    match target {
         "web" => run_web(p, args)?
         "ios" => run_ios(p, args)?
         "android" => run_android(p, args)?
-        other => { let _ = p.build_for(other)? }
+        _ => if target != native() { let _ = p.build_for(target)? } else if args.release { run_native(p)? } else { live_native(p)? }
     }
 }
 
 /// Stays with the app until it closes, so anything it prints shows here.
-fn run_mac(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    let app = p.build_for("mac")?
+fn run_native(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    let app = p.build_for(native())?
     say("${p.name} is open. Close it, or press Ctrl+C, to stop.")
-    let out = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..std.sys.command("$app/Contents/MacOS/App") }) catch { e => fail about(e) }
+    let out = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..std.sys.command(p.program(app)) }) catch { e => fail about(e) }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${p.name} stopped with an error." } }
 }
 
-/// Starts the Mac app, and starts every new version in the place of the last one.
-fn live_mac(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+/// Starts the app on this computer, and starts every new version in the place of the last one.
+fn live_native(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let watch = Watch.start()
-    let app = p.build_for("mac", true)?
+    let app = p.build_for(native(), true)?
     let kit = Kit.open(true)?
     empty_folder("$LIVE/notes")?
     let notes = std.sys.Fs.resolve("$LIVE/notes") catch { e => fail about(e) }
-    let running = open_mac(app, notes)?
+    let running = open_native(p.program(app), notes)?
     say("${p.name} is open. $HINT")
     loop {
         nap(200)
@@ -41,12 +41,12 @@ fn live_mac(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.
         if !watch.changed() { continue }
         let start = std.perf.now_ns()
         try {
-            let _ = p.build_mac(kit)?
+            let _ = p.build_native(kit)?
             ask_to_leave(notes, "next")?
             // Without an answer, the new window still must not take the keyboard.
             if !appears("$notes/state", 2000) { write("$notes/place", "-")? }
             for name in ["leave", "ready"] { std.sys.Fs.remove_tree("$notes/$name") catch { e => fail about(e) } }
-            let new = open_mac(app, notes)?
+            let new = open_native(p.program(app), notes)?
             let _ = appears("$notes/ready", 3000)
             std.mem.replace(mut running, move new).abort()
             updated(start)
@@ -54,10 +54,9 @@ fn live_mac(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.
     }
 }
 
-fn open_mac(app: str, notes: str) -> std.sys.IoChild needs { std.sys.Process } fails { Stop } {
+fn open_native(program: str, notes: str) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Stop } {
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
-    // `env` turns into the app, so stopping it stops the app.
-    let command = std.sys.Command { args: ["ONEVEIN_LIVE=$notes", "$app/Contents/MacOS/App"], ..std.sys.command("/usr/bin/env") }
+    let command = std.sys.Command { env: environment(["ONEVEIN_LIVE=$notes"]), ..std.sys.command(program) }
     std.sys.spawn_io(command, options) catch { e => fail about(e) }
 }
 
@@ -88,7 +87,7 @@ fn run_web(p: Project, args: Args) needs { std.sys.Host } fails { Stop } {
     if live { write("$root/live", "$version")? }
     let url = "http://localhost:${args.port}"
     say("${p.name} is at $url. ${if live { HINT } else { "Press Ctrl+C to stop." }}")
-    if args.open { let _ = works("open", [url]) }
+    if args.open { open_link(url) }
     provide { Site(std.path.OsPath.from_str(root)) } {
         http.serve_on(listener, http.ServeOptions { tick_ms: .Some(200) }, |_| {
             if live && watch.changed() {

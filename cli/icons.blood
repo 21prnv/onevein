@@ -20,6 +20,7 @@ fn icons(platform: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process 
         "mac" => save("$folder/AppIcon.icns", icns(icon)?)?
         "web" => web_icons(icon, folder)?
         "ios" => ios_icons(icon, folder)?
+        "linux" => save("$folder/icon.png", png(round(icon, 256, 0.0)?)?)?
         _ => {
             new_folder("$folder/res/mipmap-xxxhdpi")?
             save("$folder/res/mipmap-xxxhdpi/icon_front.png", png(spread(icon)?)?)?

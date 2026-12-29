@@ -42,6 +42,10 @@ pub fn Project.check(p: Project) fails { Stop } {
     }
 }
 
+/// The name of the app's program on Linux, and of the files that belong to it: `My App` gives `my-app`. Blood tells
+/// the desktop the same name, which is how the window gets its icon.
+pub fn Project.short(p: Project) -> str { std.text.ascii_lower_str(p.name).replace(" ", "-") }
+
 /// Whether Android and Apple both take `id`.
 pub fn good_id(id: str) -> bool {
     let parts = id.split(".")
@@ -65,14 +69,16 @@ pub fn escape_xml(text: str) -> str {
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
-/// Puts this version of the framework in the app at `folder`, with the app's name for the Mac window.
+/// Puts this version of the framework in the app at `folder`, with the app's name for its window on a computer.
 fn Project.sync(p: Project, folder: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     let changed = mirror("${home()?}/framework", "$folder/$FRAMEWORK")?
     let name = p.name.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
-    let text = "// Written by `onevein` from onevein.json.\nnamespace mac\n\nconst NAME: str = \"$name\"\n"
-    let path = "$folder/$FRAMEWORK/mac/info.blood"
-    let old = std.sys.Fs.read_text(path) catch { _ => "" }
-    if old != text { write(path, text)? }
+    for (package, more) in [("mac", ""), ("desk", "const ID: str = \"${p.id}\"\n")] {
+        let text = "// Written by `onevein` from onevein.json.\nnamespace $package\n\nconst NAME: str = \"$name\"\n$more"
+        let path = "$folder/$FRAMEWORK/$package/info.blood"
+        let old = std.sys.Fs.read_text(path) catch { _ => "" }
+        if old != text { write(path, text)? }
+    }
     changed
 }
 

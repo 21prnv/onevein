@@ -1,0 +1,247 @@
+/// Work that takes time, such as requests and pictures. A few workers do it, so the window never waits.
+namespace desk
+
+/// Linux or Windows. Each job runs in a thread of its own, so any worker may call this. See `system.h`.
+shareable extern service System {
+    fn begin(what: u32, words: [u8], body: [u8]) -> u64 = "onevein_begin"
+    fn done(job: u64, mut reply: Reply) -> u32 = "onevein_done"
+    fn take(job: u64, mut out: [u8]) = "onevein_take"
+    fn wake(window: u64) = "onevein_wake"
+    fn quit(code: u32) = "onevein_quit"
+}
+
+@repr(C)
+@derive(Copy)
+struct Reply { status: u32 = 0, why: u32 = 0, headers: u64 = 0, size: u64 = 0 }
+
+/// The jobs that the system can do.
+const FETCH: u32 = 1
+const DARK: u32 = 2
+const OPEN: u32 = 3
+const PICK: u32 = 4
+
+/// Lets the system do something, and waits for it. Returns what came out: the headers of a request, then the rest.
+fn system(what: u32, words: Vec<str>, body: [u8]) -> (Reply, Vec<u8>) needs { System, std.sys.Clock } {
+    let all: Vec<u8> = []
+    for w in words { all.push_bytes(ended(w).view_of()) }
+    let reply = Reply {}
+    let job = System.begin(what, all.view_of(), body)
+    if job == 0 { return (reply, []) }
+    // Blood runs as many workers at a time as there are processors. One that sleeps lets another one work, and one
+    // that waits in C would not.
+    while System.done(job, mut reply) == 0 { std.time.sleep(std.time.millis(5)) }
+    let out = host.room(reply.headers + reply.size)
+    System.take(job, mut out)
+    (reply, out)
+}
+
+fn is_dark() -> bool needs { System, std.sys.Clock } { system(DARK, [], []).0.status == 1 }
+
+/// Why no answer came, as `Env.trouble` knows it.
+const REASONS: [str; 3] = ["", "offline", "slow"]
+
+/// So many things can go on at the same time.
+const WORKERS: u64 = 12
+
+/// Something a worker has to do.
+enum Task {
+    /// An `ask` message.
+    Ask(vein.Message)
+    /// Load a picture and fit it in `w` by `h` pixels.
+    Picture { n: u32, from: str, w: u32, h: u32, inside: bool }
+    Open(str)
+    /// Let the user pick a photo.
+    Pick(u32)
+    Look
+    /// Wait for `onevein run` to say that there is a new version.
+    Watch(str)
+    /// Delete old pictures from the disk.
+    Tidy
+}
+
+struct Job { task: Task, window: u64, folders: Folders }
+
+/// Does jobs until there will not be any more. `done` gets the messages for the app.
+fn work(jobs: std.sync.Channel<Job>, done: std.sync.Channel<Vec<u8>>) needs { System, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let answer = job.run()
+        if answer.parts.len() == 0 { continue }
+        let _ = done.send(answer.pack())
+        System.wake(job.window)
+    }
+}
+
+/// Returns the message for the app. It is empty if there is nothing to say.
+fn Job.run(job: Job) -> vein.Message needs { System, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    match job.task {
+        .Ask(m) => ask(m, job.folders)
+        .Picture { n, from, w, h, inside } => picture(n, from, w, h, inside, job.folders)
+        .Open(link) => { let _ = system(OPEN, [link.clone()], []); quiet() }
+        .Pick(n) => pick(n, job.folders)
+        .Look => look()
+        .Watch(folder) => watch(folder)
+        .Tidy => { tidy(job.folders.pictures()); quiet() }
+    }
+}
+
+fn look() -> vein.Message needs { System, std.sys.Clock } { message(["look", if is_dark() { "dark" } else { "light" }]) }
+
+fn quiet() -> vein.Message { vein.Message { parts: [] } }
+
+fn message(parts: Vec<str>) -> vein.Message { vein.Message { parts: [std.bytes.of_str(p) for p in parts] } }
+
+/// `text` with a zero after it.
+fn ended(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    out.push(0)
+    out
+}
+
+/// An answer to a request: its status, or why there is none, its headers and its body.
+struct Answer { status: u32 = 0, why: str = "", headers: str = "", body: Vec<u8> = [] }
+
+fn fetch(method: str, url: str, headers: Vec<(str, str)>, body: [u8]) -> Answer needs { System, std.sys.Clock } {
+    let small = url.lower()
+    if !(small.starts_with("https://") || small.starts_with("http://")) || url.contains("\0") { return Answer {} }
+    let words: Vec<str> = [method.clone(), url.clone()]
+    for (name, value) in headers {
+        // A line that ends early would start a header of its own.
+        let line = "$name: $value"
+        if !(line.contains("\n") || line.contains("\r") || line.contains("\0")) { words.push(line) }
+    }
+    let (reply, all) = system(FETCH, words, body)
+    let why = if reply.status == 0 { REASONS[std.num.min(reply.why.to_u64(), 2)].clone() } else { "" }
+    let lines = std.text.from_utf8_slice(all[0..reply.headers]) catch { _ => "" }
+    Answer { status: reply.status, why, headers: lines.clone(), body: std.slice.to_vec(all[reply.headers..all.len()]) }
+}
+
+/// Sends a request. The parts of `m` are its number, method, address and body, the name of a photo to send in place
+/// of the body, then names and values of headers.
+fn ask(m: vein.Message, folders: Folders) -> vein.Message needs { System, std.sys.Clock, std.sys.Fs } {
+    let body = m.part(4)
+    if !m.text(5).is_empty() {
+        body = std.sys.Fs.read(folders.photo(m.text(5))) catch { _ => return message(["answer", m.text(1), "0", "no photo", ""]) }
+    }
+    if m.text(2) == "GET" { body = [] }
+    let headers: Vec<(str, str)> = []
+    let i: u64 = 6
+    while i + 1 < m.parts.len() { headers.push((m.text(i), m.text(i + 1))); i += 2 }
+    let a = fetch(m.text(2), m.text(3), headers, body.view_of())
+    let out = message(["answer", m.text(1), "${a.status}", a.why])
+    out.parts.push(move a.body)
+    out
+}
+
+/// Loads a picture from the internet, from the photos of the app or from its `assets` folder.
+fn picture(n: u32, from: str, w: u32, h: u32, inside: bool, folders: Folders) -> vein.Message needs { System, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let none = message(["picture", "$n", "0", "0", ""])
+    let small = from.lower()
+    let file: Vec<u8> = if small.starts_with("https://") || small.starts_with("http://") {
+        load(from, folders)
+    } else {
+        let path = if from.starts_with("photo:") { folders.photo(from) } else { folders.asset(from) }
+        std.sys.Fs.read(path) catch { _ => { std.sys.Stdio.eprintln("OneVein: there is no $from in the app's assets folder"); [] } }
+    }
+    if file.len() == 0 { return none }
+    let how = held(file.view_of())
+    // A picture that lies on its side fits in a place that does too.
+    let (a, b) = if how >= 5 { (h, w) } else { (w, h) }
+    let made = try { upright(fit(image.decode(file.view_of(), image.Caps {})?, a, b, inside)?, how) } catch {
+        _ => { std.sys.Stdio.eprintln("OneVein: $from is not a picture this computer can read"); return none }
+    }
+    let out = message(["picture", "$n", "${made.w}", "${made.h}"])
+    out.parts.push(move made.pixels)
+    out
+}
+
+/// A picture from the internet. It stays on the disk for as long as the server says.
+fn load(url: str, folders: Folders) -> Vec<u8> needs { System, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    let path = "${folders.pictures()}/${ui.key(url).bits}"
+    let now = std.time.wall_ns() / 1_000_000_000
+    let old = std.sys.Fs.read(path) catch { _ => [] }
+    // The first 8 bytes say until when it is good.
+    if old.len() > 8 && until(old.view_of()) > now { return std.slice.to_vec(old[8..old.len()]) }
+    let a = fetch("GET", url, [], [])
+    if a.status < 200 || a.status > 299 {
+        std.sys.Stdio.eprintln("OneVein: no picture from $url (${a.status})")
+        return []
+    }
+    let seconds = lasts(a.headers)
+    if seconds > 0 {
+        let keep: Vec<u8> = []
+        keep.push_u64_le((now + seconds).to_u64())
+        keep.push_bytes(a.body.view_of())
+        try { std.sys.Fs.make_dir_all(folders.pictures())?; std.sys.Fs.write_atomic(path, keep.view_of())? } catch { _ => () }
+    }
+    a.body
+}
+
+fn until(kept: [u8]) -> i64 { number(kept, 0, 8, true).to_i64() }
+
+/// How many seconds a server lets others keep its answer.
+pub fn lasts(headers: str) -> i64 {
+    // Most servers that say nothing do not mind an hour.
+    let most: i64 = 3600
+    for line in headers.lower().lines() {
+        if !line.starts_with("cache-control:") { continue }
+        if line.contains("no-store") || line.contains("no-cache") { return 0 }
+        let rules = line[14..line.len].clone()
+        for part in rules.split(",") {
+            let p = part.trim()
+            if p.starts_with("max-age=") { most = std.num.min(std.num.parse_u64(p[8..p.len]) catch { _ => 0 }, 31_536_000).to_i64() }
+        }
+    }
+    most
+}
+
+/// Pictures may take this much of the disk.
+const PICTURES: u64 = 200_000_000
+
+/// Deletes the pictures that were kept first, until the rest fits.
+fn tidy(folder: str) needs { std.sys.Fs } {
+    let all: Vec<(i64, u64, str)> = []
+    let size: u64 = 0
+    for entry in std.sys.Fs.list(folder) catch { _ => return } {
+        let path = "$folder/${entry.name}"
+        let about = std.sys.Fs.lstat(path) catch { _ => continue }
+        size += about.len
+        all.push((about.modified.ns, about.len, path))
+    }
+    if size <= PICTURES { return }
+    all.sort_by_key(|x| x.0)
+    for (_, len, path) in all {
+        if size <= PICTURES { return }
+        std.sys.Fs.remove(path) catch { _ => continue }
+        size -= len
+    }
+}
+
+fn no_photo(n: u32, why: str) -> vein.Message { message(["picked", "$n", "0", why.clone(), ""]) }
+
+/// Lets the user pick a picture, and keeps it for the app.
+fn pick(n: u32, folders: Folders) -> vein.Message needs { System, std.sys.Clock, std.sys.Fs } {
+    let (reply, path) = system(PICK, [], [])
+    if reply.status == 0 { return no_photo(n, "not here") }
+    if path.len() == 0 { return no_photo(n, "cancelled") }
+    let from = path.to_str() catch { _ => return no_photo(n, "no photo") }
+    let name = "photo:${std.time.wall_ns()}.jpg"
+    try {
+        let file = std.sys.Fs.read(from)?
+        std.sys.Fs.make_dir_all("${folders.data}/photos")?
+        std.sys.Fs.write_atomic(folders.photo(name), photo(file.view_of())?.view_of())?
+    } catch { _ => return no_photo(n, "no photo") }
+    message(["picked", "$n", "200", "", name])
+}
+
+/// Waits for the file that `onevein run` writes when there is a new version.
+fn watch(folder: str) -> vein.Message needs { std.sys.Clock, std.sys.Fs } {
+    loop {
+        if std.tasks.scope_cancelled() { return quiet() }
+        if std.sys.Fs.exists("$folder/leave") catch { _ => false } {
+            std.sys.Fs.remove("$folder/leave") catch { _ => () }
+            return message(["leave"])
+        }
+        std.time.sleep(std.time.millis(50))
+    }
+}
