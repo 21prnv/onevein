@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libharfbuzz-dev libfontconfig-dev libfreetype-dev \
-            xvfb openbox xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core x11-utils
+            xvfb openbox xclip xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core x11-utils
           echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
           curl -fsSLo wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-x86_64-release.zip"
           echo "$WGPU_LINUX  wgpu.zip" | sha256sum -c
@@ -51,6 +51,9 @@ jobs:
             (cd examples/$app && ../../bin/onevein build linux && ../../bin/onevein test) & all="$all $!"
           done
           for one in $all; do wait $one; done
+      - name: Build for web and Android too
+        run: ../../bin/onevein build web && ../../bin/onevein build android && ls -la build/web build/android
+        working-directory: examples/tasks
       - run: bash .github/linux.sh
       - uses: actions/upload-artifact@v7
         if: always()
@@ -77,4 +80,18 @@ jobs:
       - run: ls /d/blood /d/blood/*; blood --version; clang --version; nproc; echo "$HOME $USERPROFILE"
       - run: blood pkg fetch
       - run: blood build onevein.main -o bin/onevein.exe
-      - run: blood test cli & (cd examples/tasks && ../../bin/onevein test) & wait
+      - name: Test and build at the same time
+        run: |
+          blood test cli & all=$!
+          for app in tasks weather photos; do
+            (cd examples/$app && ../../bin/onevein build windows && ../../bin/onevein test) & all="$all $!"
+          done
+          for one in $all; do wait $one; done
+          find examples/*/build/windows -type f | xargs ls -la
+      - run: .github/windows.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows
+          path: shots

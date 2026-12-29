@@ -185,10 +185,10 @@ pub fn pick(phones: Vec<Phone>, wanted: Option<str>) -> Phone fails { Stop } {
 
 fn run_android(p: Project, args: Args) needs { Windows, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let sdk = sdk()?
-    let adb = "$sdk/platform-tools/adb"
+    let adb = tool("$sdk/platform-tools/adb")
     if !is_there(adb) { fail missing("Android SDK Platform-Tools") }
     let phones = attached(adb)?
-    for name in call("$sdk/emulator/emulator", ["-list-avds"])?.lines() {
+    for name in call(tool("$sdk/emulator/emulator"), ["-list-avds"])?.lines() {
         if !name.is_empty() && !phones.any(|x| x.name == name) { phones.push(Phone { name: name.clone(), id: "", on: false }) }
     }
     let phone = pick(phones, args.device)?
@@ -241,7 +241,7 @@ fn attached(adb: str) -> Vec<Phone> needs { std.sys.Process } fails { Stop } {
 fn start_emulator(sdk: str, adb: str, name: str) -> Phone needs { std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Stop } {
     say("Starting $name. This can take a minute...")
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
-    let child = std.sys.spawn_io(std.sys.Command { args: ["-avd", name.clone()], ..std.sys.command("$sdk/emulator/emulator") }, options) catch { e => fail about(e) }
+    let child = std.sys.spawn_io(std.sys.Command { args: ["-avd", name.clone()], ..std.sys.command(tool("$sdk/emulator/emulator")) }, options) catch { e => fail about(e) }
     match move std.sys.IoChild.detach(move child) {
         .Ok(_) => ()
         .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child)

@@ -10,6 +10,7 @@ cat > "$RUNNER_TEMP/fake/zenity" <<END
 #!/bin/sh
 sleep 1; echo $root/template/icon.png
 END
+printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/fake/xdg-open"
 printf '#!/bin/sh\necho "(<<uint32 %s>>,)"\n' '$(cat "$RUNNER_TEMP/dark")' > "$RUNNER_TEMP/fake/gdbus"
 chmod +x "$RUNNER_TEMP"/fake/*; echo 2 > "$RUNNER_TEMP/dark"
 
@@ -18,24 +19,30 @@ click() { xdotool mousemove --window "$w" "$1" "$2" sleep 0.1 click 1; sleep "${
 type() { xdotool type --delay 20 "$1"; sleep 0.5; }
 key() { xdotool key --delay 30 "$@"; sleep 0.5; }
 shot() { import -window "$w" "$1.png"; }
-quit() { xdotool windowclose "$w"; sleep 0.7; if kill -0 $pid 2>/dev/null; then echo "$1 still runs"; kill $pid; fi; }
+quit() { xdotool windowquit "$w"; sleep 0.7; if kill -0 $pid 2>/dev/null; then echo "$1 still runs"; kill $pid; fi; }
 
 open tasks Tasks
 xprop -id "$w" WM_CLASS; ps -o rss=,nlwp= -p $pid
 click 382 34 1; type "Buy oat milk"; shot tasks-new; key Return; sleep 1; shot tasks-added
 click 200 84; type "oat"; shot tasks-find
 key ctrl+a BackSpace; xdotool mousemove --window "$w" 200 500 click --repeat 15 --delay 20 5; sleep 1; shot tasks-scrolled
-click 200 300 1; shot tasks-open; click 200 300; type "Line one"; key Return; type "Line two"; shot tasks-note
-key Escape; sleep 0.6; click 315 735 1; shot tasks-settings
+click 200 300 1; click 200 200; type "Line one"; key Return; type "Line two"; shot tasks-note
+click 200 270; shot tasks-remind; key Escape; sleep 0.6; shot tasks-escape; click 315 735 1
 echo 1 > "$RUNNER_TEMP/dark"; xdotool windowminimize "$w"; sleep 0.5; xdotool windowactivate "$w"; sleep 1.2; shot tasks-dark
 quit tasks
 open tasks Tasks; shot tasks-again; quit tasks
 echo 2 > "$RUNNER_TEMP/dark"
 
-open weather Weather 4; shot weather; quit weather
+open weather Weather 1; click 150 38; type "Oslo"; key Return; sleep 3; shot weather; click 378 38 1; shot weather-here; quit weather
 open photos Photos 6; shot photos; ps -o rss=,nlwp= -p $pid
-click 382 34 3; shot photos-picked
-click 330 130 1; click 60 34 1; shot photos-back
-click 200 400 4; shot photos-open
+click 382 34 3; shot photos-picked; click 330 34 1; shot photos-camera
+click 200 400 3; click 215 381; echo "copied: $(timeout 2 xclip -o -selection clipboard)"; click 355 381; shot photos-open; click 30 28 1; shot photos-back
 quit photos
-find ~/.local/share ~/.cache -path '*onevein*' -type f | head -20; tail -n 5 ./*.log
+
+# Live changes: the app shows a new version of its code, and stays where it was.
+cd "$root/examples/tasks"; ../../bin/onevein run > "$root/shots/live.log" 2>&1 & live=$!
+sleep 14; w=$(xdotool search --onlyvisible --name '^Tasks$' | tail -1); click 200 84; type "oat"; shot "$root/shots/live-1"
+sed -i.old 's/Search tasks/Find a task/; s/"title", "Tasks"/"title", "My tasks"/' app/app.blood; diff app/app.blood.old app/app.blood; sleep 8
+w=$(xdotool search --onlyvisible --name '^Tasks$' | tail -1); shot "$root/shots/live-2"; mv app/app.blood.old app/app.blood
+kill $live; sleep 0.5; pgrep -a tasks; cd "$root/shots"
+find ~/.local/share ~/.cache -path '*onevein*' -type f | head -20; cat "$RUNNER_TEMP/opened"; tail -n 5 ./*.log

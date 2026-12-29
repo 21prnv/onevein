@@ -102,6 +102,9 @@ fn environment(settings: Vec<str>) -> Option<Vec<str>> needs { std.sys.Env } {
     .Some(all)
 }
 
+/// The file name of the program at `path`, which ends in `.exe` on Windows.
+fn tool(path: str) -> str { if std.os.windows() { "$path.exe" } else { path.clone() } }
+
 /// Opens an address in the user's browser.
 fn open_link(url: str) needs { std.sys.Process } {
     let _ = match native() {
@@ -119,7 +122,7 @@ fn works(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
 
 /// Runs Blood's own command, with `settings` such as `BLOOD_CC=clang` added to the environment.
 fn blood(settings: Vec<str>, args: Vec<str>, folder: str = "") -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    let mine = "${user_home()}/.blood/bin/blood"
+    let mine = tool("${user_home()}/.blood/bin/blood")
     let program = if works("blood", ["-V"]) { "blood" } else if is_there(mine) { mine } else {
         fail Stop { message: "Blood is not installed. Get version 0.0.25 from github.com/anomalyco/blood/releases" }
     }

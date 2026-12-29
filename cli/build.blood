@@ -152,15 +152,7 @@ fn Project.build_mac(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
 
 fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let out = "${kit.out()}/web"
-    // The Android NDK has the only WebAssembly linker most computers already have.
-    let settings: Vec<str> = []
-    if std.sys.Env.var("BLOOD_WASM_LD") is .None {
-        let tools = ndk_tools() catch {
-            _ => fail Stop { message: "The web build needs a WebAssembly linker. The Android NDK has one: in Android Studio, open SDK Manager, then SDK Tools, and tick NDK. If you have your own, set BLOOD_WASM_LD to its path." }
-        }
-        settings = ["BLOOD_CC=$tools/clang", "BLOOD_WASM_LD=$tools/wasm-ld"]
-    }
-    let _ = blood(settings, kit.job(["web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"]))?
+    let _ = blood(web_tools()?, kit.job(["web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"]))?
     for name in ["abi", "trap", "host", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
     // Blood's page only has fields with one line. `window.js` says which ones have more.
     swap("$out/host.js", "document.createElement(input ? 'input' : 'button')", "document.createElement(input ? globalThis.oneveinField(id) : 'button')")?
@@ -180,6 +172,21 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     for name in ["64", "192", "512", "apple", "full"] { copy("$made/icon-$name.png", "$out/icon-$name.png")? }
     write("$out/app.webmanifest", p.web_app())?
     out
+}
+
+/// Tells Blood where a compiler and a linker for WebAssembly are.
+fn web_tools() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if std.sys.Env.var("BLOOD_WASM_LD") is .Some(_) { return [] }
+    // On a Mac, the Android NDK has the only ones that most people have.
+    if native() != "mac" {
+        for more in ["", "-23", "-22", "-21", "-20", "-19"] {
+            if works("wasm-ld$more", ["--version"]) { return ["BLOOD_CC=${std.sys.Env.var("BLOOD_CC") ?? "clang$more"}", "BLOOD_WASM_LD=wasm-ld$more"] }
+        }
+    }
+    let tools = ndk_tools() catch {
+        _ => fail Stop { message: "The web build needs a WebAssembly linker. The Android NDK has one: in Android Studio, open SDK Manager, then SDK Tools, and tick NDK. If you have your own, set BLOOD_WASM_LD to its path." }
+    }
+    ["BLOOD_CC=${tool("$tools/clang")}", "BLOOD_WASM_LD=${tool("$tools/wasm-ld")}"]
 }
 
 /// Builds for the iPhone simulator. A real iPhone needs an Apple signing certificate.
@@ -254,10 +261,10 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     let compile: Vec<str> = ["-nowarn", "--release", "11", "-cp", jar.clone(), "-d", "$work/classes"]
     for path in files("$FRAMEWORK/android/java", ".java")? { compile.push(path.clone()) }
     for path in files("${kit.android}/java", ".java")? { compile.push(path.clone()) }
-    call("$java/bin/javac", compile)?
-    let shrink: Vec<str> = ["JAVA_HOME=$java", "$tools/d8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]
+    call(tool("$java/bin/javac"), compile)?
+    let shrink: Vec<str> = ["-cp", "$tools/lib/d8.jar", "com.android.tools.r8.D8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]
     for path in files("$work/classes", ".class")? { shrink.push(path.clone()) }
-    call("env", shrink)?
+    call(tool("$java/bin/java"), shrink)?
 
     p.fill_file("platforms/android/AndroidManifest.xml", "$work/AndroidManifest.xml")?
     let link: Vec<str> = ["link", "-o", "$work/base.apk", "--manifest", "$work/AndroidManifest.xml", "-I", jar]
@@ -265,17 +272,17 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     for folder in ["$FRAMEWORK/android/res", "${icons("android")?}/res", "platforms/android/res"] {
         if !is_there(folder) { continue }
         let packed = "$work/${folder.replace("/", "_")}.zip"
-        call("$tools/aapt2", ["compile", "--dir", folder.clone(), "-o", packed.clone()])?
+        call(tool("$tools/aapt2"), ["compile", "--dir", folder.clone(), "-o", packed.clone()])?
         // What an app has itself comes in the place of what OneVein has.
         if folder.starts_with("platforms") { link.push("-R") }
         link.push(packed)
     }
-    call("$tools/aapt2", link)?
+    call(tool("$tools/aapt2"), link)?
     let pack: Vec<str> = ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"]
     if copy_assets("$work/apk")? { for part in ["-C", "$work/apk", "assets"] { pack.push(part.clone()) } }
-    call("$java/bin/jar", pack)?
-    call("$tools/zipalign", ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
-    call("env", ["JAVA_HOME=$java", "$tools/apksigner", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
+    call(tool("$java/bin/jar"), pack)?
+    call(tool("$tools/zipalign"), ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
+    call(tool("$java/bin/java"), ["-jar", "$tools/lib/apksigner.jar", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
     apk
 }
 
@@ -284,7 +291,7 @@ fn test_key(java: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     let key = "${user_home()}/.android/debug.keystore"
     if !is_there(key) {
         new_folder("${user_home()}/.android")?
-        call("$java/bin/keytool", [
+        call(tool("$java/bin/keytool"), [
             "-genkeypair", "-keystore", key.clone(), "-storepass", "android", "-keypass", "android", "-alias", "androiddebugkey",
             "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US",
         ])?
@@ -308,7 +315,12 @@ fn missing(part: str) -> Stop {
 
 /// The Android SDK's folder.
 fn sdk() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
-    let path = std.sys.Env.var("ANDROID_HOME") ?? "${user_home()}/Library/Android/sdk"
+    let usual = match native() {
+        "linux" => "${user_home()}/Android/Sdk"
+        "windows" => "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/Android/Sdk"
+        _ => "${user_home()}/Library/Android/sdk"
+    }
+    let path = std.sys.Env.var("ANDROID_HOME") ?? usual
     if !is_there(path) { fail Stop { message: "The Android build needs the Android SDK. Install Android Studio and open it once, or set ANDROID_HOME." } }
     path
 }
@@ -326,11 +338,16 @@ fn ndk_tools() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
 
 /// A Java folder: the user's own, or the one inside Android Studio.
 fn java() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    if std.sys.Env.var("JAVA_HOME") is .Some(path) && is_there("$path/bin/javac") { return path }
-    let found = attempt("/usr/libexec/java_home", []) catch { _ => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
-    let path = found.stdout.trim()
-    if found.status is .Code { code: 0 } && is_there("$path/bin/javac") { return path }
-    let studio = "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-    if is_there(studio) { return studio }
+    let places: Vec<str> = [std.sys.Env.var("JAVA_HOME") ?? ""]
+    match native() {
+        "linux" => for studio in ["${user_home()}/android-studio", "/opt/android-studio", "/usr/local/android-studio", "/snap/android-studio/current"] { places.push("$studio/jbr") }
+        "windows" => places.push("C:/Program Files/Android/Android Studio/jbr")
+        _ => {
+            let found = attempt("/usr/libexec/java_home", []) catch { _ => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
+            if found.status is .Code { code: 0 } { places.push(found.stdout.trim().clone()) }
+            places.push("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
+        }
+    }
+    for path in places { if is_there(tool("$path/bin/javac")) { return path.clone() } }
     fail Stop { message: "The Android build needs Java. Install Android Studio, which includes it." }
 }
