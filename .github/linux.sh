@@ -14,12 +14,12 @@ printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/fak
 printf '#!/bin/sh\necho "(<<uint32 %s>>,)"\n' '$(cat "$RUNNER_TEMP/dark")' > "$RUNNER_TEMP/fake/gdbus"
 chmod +x "$RUNNER_TEMP"/fake/*; echo 2 > "$RUNNER_TEMP/dark"
 
-open() { "$root/examples/$1/build/linux/$2/${2,,}" > "$1.log" 2>&1 & pid=$!; w=$(xdotool search --sync --onlyvisible --name "^$2$" | tail -1); sleep "${3:-1.5}"; }
+open() { "$root/examples/$1/build/linux/$2/${2,,}" > "$1.log" 2>&1 & pid=$!; w=$(timeout 10 xdotool search --sync --onlyvisible --name "^$2$" | tail -1); sleep "${3:-1.5}"; }
 click() { xdotool mousemove --window "$w" "$1" "$2" sleep 0.1 click 1; sleep "${3:-0.6}"; }
 type() { xdotool type --delay 20 "$1"; sleep 0.5; }
 key() { xdotool key --delay 30 "$@"; sleep 0.5; }
 shot() { import -window "$w" "$1.png"; }
-quit() { xdotool windowquit "$w"; sleep 0.7; if kill -0 $pid 2>/dev/null; then echo "$1 still runs"; kill $pid; fi; }
+quit() { xdotool windowactivate --sync "$w" key alt+F4; sleep 0.7; if kill -0 $pid 2>/dev/null; then echo "$1 still runs"; kill $pid; wait $pid; fi; }
 
 open tasks Tasks
 xprop -id "$w" WM_CLASS; ps -o rss=,nlwp= -p $pid
@@ -28,7 +28,7 @@ click 200 84; type "oat"; shot tasks-find
 key ctrl+a BackSpace; xdotool mousemove --window "$w" 200 500 click --repeat 15 --delay 20 5; sleep 1; shot tasks-scrolled
 click 200 300 1; click 200 200; type "Line one"; key Return; type "Line two"; shot tasks-note
 click 200 270; shot tasks-remind; key Escape; sleep 0.6; shot tasks-escape; click 315 735 1
-echo 1 > "$RUNNER_TEMP/dark"; xdotool windowminimize "$w"; sleep 0.5; xdotool windowactivate "$w"; sleep 1.2; shot tasks-dark
+echo 1 > "$RUNNER_TEMP/dark"; xdotool windowminimize "$w" sleep 0.5 windowactivate "$w"; sleep 1.2; shot tasks-dark
 quit tasks
 open tasks Tasks; shot tasks-again; quit tasks
 echo 2 > "$RUNNER_TEMP/dark"

@@ -49,7 +49,8 @@ static BOOL CALLBACK open_session(INIT_ONCE *once, void *with, void **out) {
     session = WinHttpOpen(L"OneVein", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) return TRUE;
     WinHttpSetTimeouts(session, PATIENCE * 1000, PATIENCE * 1000, PATIENCE * 1000, PATIENCE * 1000);
-    DWORD unpack = WINHTTP_DECOMPRESSION_FLAG_ALL, newer = WINHTTP_PROTOCOL_FLAG_HTTP2;
+    // Windows also offers to unpack "deflate", but not the way that most servers pack it, and then the request fails.
+    DWORD unpack = WINHTTP_DECOMPRESSION_FLAG_GZIP, newer = WINHTTP_PROTOCOL_FLAG_HTTP2;
     WinHttpSetOption(session, WINHTTP_OPTION_DECOMPRESSION, &unpack, sizeof unpack);
     WinHttpSetOption(session, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &newer, sizeof newer);
     return TRUE;

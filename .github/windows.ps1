@@ -37,6 +37,10 @@ function Quit($name) { [void]$script:p.CloseMainWindow(); if (!$script:p.WaitFor
 $look = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 New-Item -Force $look | Out-Null; Set-ItemProperty $look AppsUseLightTheme 1 -Type DWord
 
+# The browser greets new users some time after the start.
+$quiet = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; New-Item -Force $quiet | Out-Null; Set-ItemProperty $quiet HideFirstRunExperience 1 -Type DWord
+Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue
+
 See Tasks; Shot tasks-screen -all
 "memory $([int]($p.WorkingSet64 / 1MB)) MB, threads $($p.Threads.Count)"
 Click 382 34 1000; Keys "Buy oat milk"; Shot tasks-new; Keys "{ENTER}"; Nap 700; Shot tasks-added
@@ -44,7 +48,9 @@ Click 200 84; Keys "oat"; Shot tasks-find; Keys "^a{BACKSPACE}"
 $o = Origin; [void][Win]::SetCursorPos($o.X + 200, $o.Y + 500); Roll 15; Nap 1000; Shot tasks-scrolled
 Click 200 300 1000; Click 200 200; Keys "Line one{ENTER}Line two"; Shot tasks-note
 Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 735 1000
-Set-ItemProperty $look AppsUseLightTheme 0 -Type DWord; Click 200 400; Shot tasks-dark
+Set-ItemProperty $look AppsUseLightTheme 0 -Type DWord
+Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue; Start-Process notepad; Nap 1500; Stop-Process -Name notepad -Force
+[void][Win]::SetForegroundWindow($w); Nap 1000; Shot tasks-dark
 Quit tasks; See Tasks; Shot tasks-again; Quit tasks
 Set-ItemProperty $look AppsUseLightTheme 1 -Type DWord
 
