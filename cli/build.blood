@@ -2,12 +2,12 @@
 /// a build makes goes in `build/.work`.
 namespace onevein
 
-const PLATFORMS: [str; 5] = ["mac", "web", "ios", "android", "linux"]
+const PLATFORMS: [str; 6] = ["mac", "web", "ios", "android", "linux", "windows"]
 const OLDEST_IOS: str = "17.4"
 const OLDEST_ANDROID: str = "28"
 
 /// Runs `onevein build`.
-fn build(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn build(args: Args) needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let p = Project.open()?
     if args.target is .Some(platform) { let _ = p.build_for(platform)?; return }
     let failed: Vec<str> = []
@@ -22,19 +22,22 @@ fn build(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.S
 fn is_elsewhere(platform: str) -> bool {
     match platform {
         "mac" | "ios" => native() != "mac"
-        "linux" => native() != "linux"
+        "linux" | "windows" => native() != platform
         _ => false
     }
 }
 
 /// Builds for `platform` and returns the path of the finished app. A `live` one is for `onevein run`: it is
 /// not as fast, builds in about a second, and takes new versions of itself while it runs.
-fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     if !PLATFORMS.any(|name| name == platform) {
-        fail Stop { message: "There is no platform \"$platform\". Pick mac, linux, web, ios or android." }
+        fail Stop { message: "There is no platform \"$platform\". Pick mac, linux, windows, web, ios or android." }
     }
     if is_elsewhere(platform) {
-        fail Stop { message: if platform == "linux" { "A Linux app is built on Linux. GitHub does it for free: see \"Linux\" in OneVein's README." } else { "Building for $platform needs a Mac." } }
+        fail Stop { message: match platform {
+            "mac" | "ios" => "Building for $platform needs a Mac."
+            _ => "Building for $platform needs a computer with ${if platform == "linux" { "Linux" } else { "Windows" }}. GitHub has free ones: see \"Linux and Windows\" in OneVein's README."
+        } }
     }
     say("Building ${p.name} for $platform...")
     let start = std.perf.now_ns()
@@ -54,13 +57,21 @@ fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs
 }
 
 /// Builds for the computer this runs on.
-fn Project.build_native(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    if native() == "linux" { p.build_linux(kit)? } else { p.build_mac(kit)? }
+fn Project.build_native(p: Project, kit: Kit) -> str needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    match native() {
+        "linux" => p.build_linux(kit)?
+        "windows" => p.build_windows(kit)?
+        _ => p.build_mac(kit)?
+    }
 }
 
 /// The program to start, of the app that `build_native` made in `app`.
 fn Project.program(p: Project, app: str) -> str {
-    if native() == "linux" { "$app/${p.short()}" } else { "$app/Contents/MacOS/App" }
+    match native() {
+        "linux" => "$app/${p.short()}"
+        "windows" => "$app/${p.name}.exe"
+        _ => "$app/Contents/MacOS/App"
+    }
 }
 
 /// Where Blood's own platform code is on this computer.
@@ -80,7 +91,8 @@ fn Kit.job(kit: Kit, what: Vec<str>) -> Vec<str> {
 /// Finds the exact versions `package.lock` names, and has Blood download them if they are missing.
 fn Kit.open(live: bool) -> Kit needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let lock = std.sys.Fs.read_text("package.lock") catch { _ => fail Stop { message: "package.lock is missing. Make it with: blood pkg lock" } }
-    let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "${user_home()}/.cache/blood/v1/pkgs"
+    let usual = if std.os.windows() { "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/blood/cache" } else { "${user_home()}/.cache/blood" }
+    let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "$usual/v1/pkgs"
     let kit = Kit { ui: "$store/${locked(lock, "ui")?}", web: "$store/${locked(lock, "ui.web")?}", android: "$store/${locked(lock, "ui.android")?}", live }
     if !is_there(kit.ui) || !is_there(kit.web) || !is_there(kit.android) { let _ = blood([], ["pkg", "fetch"])? }
     kit

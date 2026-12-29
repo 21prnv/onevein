@@ -80,7 +80,7 @@ fn port(text: str) -> u16 fails { Stop } {
     n.to_u16()
 }
 
-fn start(words: Vec<str>) needs { std.sys.Host } fails { Stop } {
+fn start(words: Vec<str>) needs { Windows, std.sys.Host } fails { Stop } {
     let args = Args.read(words)?
     match args.verb {
         "help" => say(HELP)
@@ -93,7 +93,7 @@ fn start(words: Vec<str>) needs { std.sys.Host } fails { Stop } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Windows } {
         try { start(std.os.args())?; 0 } catch { Stop { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
 }

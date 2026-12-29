@@ -21,6 +21,7 @@ fn icons(platform: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process 
         "web" => web_icons(icon, folder)?
         "ios" => ios_icons(icon, folder)?
         "linux" => save("$folder/icon.png", png(round(icon, 256, 0.0)?)?)?
+        "windows" => save("$folder/pictures", pictures(icon)?)?
         _ => {
             new_folder("$folder/res/mipmap-xxxhdpi")?
             save("$folder/res/mipmap-xxxhdpi/icon_front.png", png(spread(icon)?)?)?
@@ -103,6 +104,18 @@ fn entry(mut out: Vec<u8>, name: str, bytes: [u8]) {
     let length = bytes.len + 8
     for shift in [24u64, 16, 8, 0] { out.push(((length >> shift) & 255).to_u8()) }
     out.push_bytes(bytes)
+}
+
+/// The icon in the sizes that Windows shows, for `windows.c`.
+fn pictures(icon: image.Image) -> Vec<u8> fails { Stop } {
+    let all: Vec<u8> = []
+    for side in [16u32, 20, 24, 32, 40, 48, 64, 256] {
+        let picture = png(round(icon, side, 0.0)?)?
+        all.push_u32_le(side)
+        all.push_u32_le(picture.len().to_u32())
+        all.push_bytes(picture.view_of())
+    }
+    all
 }
 
 /// Xcode's own tool makes the file that the iPhone and the App Store want.

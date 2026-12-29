@@ -2,7 +2,7 @@
 namespace onevein
 
 /// Runs `onevein run`.
-fn run(args: Args) needs { std.sys.Host } fails { Stop } {
+fn run(args: Args) needs { Windows, std.sys.Host } fails { Stop } {
     let p = Project.open()?
     let target = args.target.clone() ?? native()
     match target {
@@ -14,20 +14,22 @@ fn run(args: Args) needs { std.sys.Host } fails { Stop } {
 }
 
 /// Stays with the app until it closes, so anything it prints shows here.
-fn run_native(p: Project) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn run_native(p: Project) needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let app = p.build_for(native())?
+    together()
     say("${p.name} is open. Close it, or press Ctrl+C, to stop.")
     let out = std.sys.Process.run_status(std.sys.Command { stdout: .Inherit, stderr: .Inherit, ..std.sys.command(p.program(app)) }) catch { e => fail about(e) }
     if !(out.status is .Code { code: 0 }) { fail Stop { message: "${p.name} stopped with an error." } }
 }
 
 /// Starts the app on this computer, and starts every new version in the place of the last one.
-fn live_native(p: Project) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn live_native(p: Project) needs { Windows, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let watch = Watch.start()
     let app = p.build_for(native(), true)?
     let kit = Kit.open(true)?
     empty_folder("$LIVE/notes")?
     let notes = std.sys.Fs.resolve("$LIVE/notes") catch { e => fail about(e) }
+    together()
     let running = open_native(p.program(app), notes)?
     say("${p.name} is open. $HINT")
     loop {
@@ -73,7 +75,7 @@ layer Site(root: std.path.OsPath): http.App needs { std.sys.Fs } {
     }
 }
 
-fn run_web(p: Project, args: Args) needs { std.sys.Host } fails { Stop } {
+fn run_web(p: Project, args: Args) needs { Windows, std.sys.Host } fails { Stop } {
     let listener = http.listen(args.port) catch {
         _ => fail Stop { message: "Port ${args.port} is in use. Pick another with: onevein run web --port ${args.port + 1}" }
     }
@@ -108,7 +110,7 @@ fn run_web(p: Project, args: Args) needs { std.sys.Host } fails { Stop } {
     }
 }
 
-fn run_ios(p: Project, args: Args) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn run_ios(p: Project, args: Args) needs { Windows, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let phones = Phone.list(call("xcrun", ["simctl", "list", "devices", "available"])?)
     let phone = pick(phones, args.device)?
     let live = !args.release
@@ -181,7 +183,7 @@ pub fn pick(phones: Vec<Phone>, wanted: Option<str>) -> Phone fails { Stop } {
     best ?? fail Stop { message: "There is no phone to run on. Add one in Xcode or Android Studio." }
 }
 
-fn run_android(p: Project, args: Args) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn run_android(p: Project, args: Args) needs { Windows, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let sdk = sdk()?
     let adb = "$sdk/platform-tools/adb"
     if !is_there(adb) { fail missing("Android SDK Platform-Tools") }
