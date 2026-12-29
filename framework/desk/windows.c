@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include <winhttp.h>
 
 /// `text` in the letters that Windows uses. The caller frees it.
