@@ -1,6 +1,6 @@
-/// Blood's own browser surface, `pkg/ui/web/surface.blood` (MIT, see THIRD-PARTY-NOTICES.md), with one
-/// change. Blood guesses how wide a text is, and draws every text on one line. OneVein asks the browser, and
-/// draws every line of a long text. See `host/ruler.blood`.
+/// Blood's own browser surface, `pkg/ui/web/surface.blood` (MIT, see THIRD-PARTY-NOTICES.md), with two changes.
+/// Fields with several lines get an element of the page too. And where Blood guesses how wide a text is and draws
+/// it on one line, OneVein asks the browser and draws every line. See `host/ruler.blood`.
 namespace web
 
 /// Retained window, headless frame buffers, and reusable projection scratch slices.
@@ -10,6 +10,8 @@ pub struct Surface<Msg> {
     mirror: ui.engine.Projected
     runs: Vec<ui.engine.TextRun>
     ruler: host.Ruler
+    /// What is marked in the field with several lines in focus, in bytes.
+    marked: (u32, u32)
     /// The runs while they are split into lines, kept for its room.
     lines: Vec<ui.engine.TextRun>
     controls: Vec<ui.engine.A11yNode>
@@ -51,6 +53,7 @@ fn Surface.open_with_capacity<Msg>(ruler: host.Ruler, capacity: u64, width: f32,
         mirror: ui.engine.Projected { hits: Vec.with_capacity<ui.engine.Hit>(capacity), runs: [], quads: [] }
         runs: Vec.with_capacity<ui.engine.TextRun>(capacity)
         ruler
+        marked: (0, 0)
         lines: []
         controls: Vec.with_capacity<ui.engine.A11yNode>(capacity)
         surfaces: Vec.with_capacity<ui.web.SurfaceWire>(8u64)
@@ -125,7 +128,6 @@ priv fn finish_step<Msg>(mut s: Surface<Msg>, key_sel_changed: bool) -> ui.web.F
     let anchor = 0u32
     let caret = 0u32
     let focus_rev = 0u64
-    let has_multiline = false
     let saw_focus_field = false
     let focus_editable = false
     let focus_node = ui.NO_NODE
@@ -136,7 +138,10 @@ priv fn finish_step<Msg>(mut s: Surface<Msg>, key_sel_changed: bool) -> ui.web.F
     }
     for field in s.win.slab.v.fields {
         if field.kind is .MultiLine {
-            has_multiline = true
+            if field.id == s.win.eph.focus {
+                anchor = std.num.min<u32>(s.marked.0, field.value_len)
+                caret = std.num.min<u32>(s.marked.1, field.value_len)
+            }
             continue
         }
         let node = field.node.to_u64()
@@ -204,15 +209,14 @@ priv fn finish_step<Msg>(mut s: Surface<Msg>, key_sel_changed: bool) -> ui.web.F
     let focus_in_controls = false
     for hit in s.mirror.hits {
         if hit.kind is .Button && s.win.a11y.node(hit.id) is .Some(sem) {
-            if has_multiline && sem.role is .TextField && is_multiline_field_id(s.win.slab.v.fields.view_of(), hit.id) {
-                continue
-            }
             if sem.role is .TextField { s.field_control_nodes.push(hit.node) }
             let node = sem.to_abi(sem.label_at, sem.value_at)
-            node.x = hit.at.x
-            node.y = hit.at.y
-            node.w = hit.at.w
-            node.h = hit.at.h
+            // The page cuts a field with several lines itself, so that its text stays where it is. See `field_cut`.
+            let at = if s.is_area(hit.id) { s.win.slab.shown.presented[hit.node.to_u64()] } else { hit.at }
+            node.x = at.x
+            node.y = at.y
+            node.w = at.w
+            node.h = at.h
             node.flags = if hit.overlay { node.flags | ui.web.CTRL_OVERLAY } else { node.flags & (255u8 ^ ui.web.CTRL_OVERLAY) }
             if node.id == s.win.eph.focus.bits { focus_in_controls = true }
             s.controls.push(node)
@@ -494,6 +498,11 @@ priv fn settle_field_edit<Msg>(
     ok
 }
 
+fn Surface.is_area<Msg>(s: Surface<Msg>, id: ui.Id) -> bool {
+    for f in s.win.slab.v.fields { if f.id == id { return f.kind is .MultiLine } }
+    false
+}
+
 /// Validates `id`, `basis`, and UTF-8 byte offsets against the latest staged or presented
 /// single-line field declaration, returning `(snapped_anchor, snapped_caret, value_len)`.
 priv fn snap_field_in_view<Msg>(
@@ -605,13 +614,6 @@ priv fn is_editable_single_field(fields: [ui.engine.FieldBinding], id: ui.Id) ->
     false
 }
 
-priv fn is_multiline_field_id(fields: [ui.engine.FieldBinding], id: ui.Id) -> bool {
-    for field in fields {
-        if field.id == id { return field.kind is .MultiLine }
-    }
-    false
-}
-
 /// True when `target` appears in `nodes`, which must be sorted in ascending order.
 priv fn has_sorted_node(nodes: [u32], target: u32) -> bool {
     (try std.slice.binary_search_by(nodes, { node => node.cmp(target) })).is_ok()
@@ -651,7 +653,7 @@ priv fn run_in_single_field(
     off: u64,
     run_end: u64,
 ) -> bool {
-    if !(field.kind is .SingleLine) || field.node == preedit_node { return false }
+    if field.node == preedit_node { return false }
     let node = field.node.to_u64()
     if node >= text_at.len() || node >= text_len.len() { return false }
     let flen = text_len[node].to_u64()

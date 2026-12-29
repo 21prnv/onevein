@@ -61,8 +61,8 @@ pub fn step_surface(
     let last = events.len() - 1
     for i in 0..events.len() {
         let ev = events[i]
-        s.host.before(ev, mut s.surface.win)
-        let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } }, host.on)
+        let to = s.host.before(ev, mut s.surface.win)
+        let h = s.surface.step_with(mut s.host.model, to.t_ns, to.kind, to.mods, to.a, to.b, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } }, host.on)
         s.host.after(ev, s.surface.win.slab.ran.len() > 0)
         if i == last {
             s.host.settle(mut s.surface.win)
@@ -119,7 +119,7 @@ pub fn tab_away(handle: u64, backwards: bool) -> bool {
     s.host.step(s.surface.win, backwards)
 }
 
-/// What the field `id` is for, as `vein.code`. It is 0 if there is no such field.
+/// What the field `id` is for, as `vein.code`. It is 0 for one with several lines.
 @export("field_code")
 pub fn field_code(handle: u64, id: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
@@ -144,14 +144,67 @@ pub fn field_hint(handle: u64, id: u64, mut out: [u8]) -> u32 {
     0u32
 }
 
+/// Writes how much of the field `id` does not show, because it is scrolled away: at the top, the right, the bottom
+/// and the left.
+@export("field_cut")
+pub fn field_cut(handle: u64, id: u64, mut out: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for f in s.surface.win.slab.v.fields {
+        let node = f.node.to_u64()
+        if f.id.bits != id || node >= s.surface.win.slab.shown.presented.len() || out.len() < 4 { continue }
+        let all = s.surface.win.slab.shown.presented[node]
+        let seen = ui.engine.clip_to(s.surface.win.slab.shown.clip[node], all)
+        out[0] = seen.y - all.y
+        out[1] = all.x + all.w - seen.x - seen.w
+        out[2] = all.y + all.h - seen.y - seen.h
+        out[3] = seen.x - all.x
+        return true
+    }
+    false
+}
+
 @export("edit_surface")
 pub fn edit_surface(
     handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
 ) -> bool needs { Page } {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
+    if host.area(s.surface.win) is .Some(a) && a.id.bits == id { return s.edit_area(a, command, anchor, caret, data) }
     let ruler = s.surface.ruler
     s.surface.edit_with(mut s.host.model, id, time_ns, basis, command, anchor, caret, data, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } }, host.on)
+}
+
+/// Somebody typed or marked something in the field with several lines in focus. The page undoes by itself.
+fn State.edit_area(mut s: State, a: host.Area, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool needs { Page } {
+    let size = a.value.len
+    let (from, to) = (std.num.min(anchor.to_u64(), size), std.num.min(caret.to_u64(), size))
+    let value = a.value.clone()
+    if command == ui.web.EDIT_SELECT { s.surface.marked = (from.to_u32(), to.to_u32()) } else {
+        let text = std.text.from_utf8_slice(data) catch { _ => return false }
+        let rest = a.value[std.num.max(from, to)..size].clone()
+        value = a.value[0..std.num.min(from, to)].clone()
+        value.push(text)
+        to = value.len
+        value.push(rest)
+        s.surface.marked = (to.to_u32(), to.to_u32())
+        let ruler = s.surface.ruler
+        s.host.fill(mut s.surface.win, value, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } })
+    }
+    let (text, _) = a.place(s.surface.win)
+    let font = s.surface.win.slab.v.decl.font[a.node]
+    let bottom = s.surface.ruler.tall_until(value, to, font, text.w)
+    s.host.model.env.pen = vein.Pen { id: a.id.bits, bottom, top: bottom - font.line_height }
+    s.host.model.env.stir = true
+    true
+}
+
+/// Whether the Enter key sends something in the field in focus.
+@export("enter_sends")
+pub fn enter_sends(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    host.enter_sends(s.surface.win)
 }
 
 // Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`

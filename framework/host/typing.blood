@@ -3,7 +3,7 @@ namespace host
 /// The field people type in now, as it is on screen. A secret one holds dots.
 pub struct Typing { id: ui.Id, value: str, hint: str, code: u32 }
 
-/// The field in focus, unless it is not one to type in.
+/// The field with one line in focus, unless it is not one to type in.
 pub fn typing(w: ui.Scene<app.Msg>) -> Option<Typing> {
     let id = w.focused()
     if id.is_none() { return .None }
@@ -65,7 +65,7 @@ pub fn Host.step(mut h: Host, w: ui.Scene<app.Msg>, backwards: bool) -> bool {
 pub fn Host.focus(mut h: Host, mut w: ui.Scene<app.Msg>) {
     if h.model.env.wanted.len == 0 && h.next.is_none() { return }
     let id = h.next
-    if h.model.env.wanted.len > 0 { for f in w.slab.v.fields { if f.top_inset == 1.0 { id = f.id } } }
+    if h.model.env.wanted.len > 0 { for f in w.slab.v.fields { if f.top_inset > 0.0 { id = f.id } } }
     if !id.is_none() { w.input_with(mut h.model, .Focus { id }, app.draw, on) }
     h.tries += 1
     // A page that just opened may not be there yet, or not take the focus yet.

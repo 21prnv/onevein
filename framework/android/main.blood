@@ -22,6 +22,10 @@ struct Live {
     editor: ui.android.Editor = ui.android.Editor {}
     /// The field under it.
     field: ui.Id = ui.Id.none()
+    /// What the text box was asked last about where its caret is.
+    asked: str = ""
+    /// Where the finger came down last, unless a key was pressed since.
+    down: Option<ui.engine.HostEvent> = .None
     /// The size of the view, and how much of its bottom the keyboard covers, in sixteenths of a point.
     wide: i32 = 0
     tall: i32 = 0
@@ -79,6 +83,7 @@ fn Live.handle(
     if kind == EV_MESSAGE {
         s.host.model.env.hear(text)
         s.host.hang_pictures(handle)
+        s.host.write(mut s.surface.inner.window, app.draw)
         return s.wants()
     }
     if kind == ui.android.EV_EDGES {
@@ -111,21 +116,28 @@ fn Live.handle(
         let old = s.editor.value.clone()
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         if s.editor.receive(s.field, ev, text) {
+            if host.area(s.surface.inner.window) is .Some(a) {
+                if a.id == s.field && old != s.editor.value { s.host.fill(mut s.surface.inner.window, s.editor.value, app.draw) }
+                return s.wants()
+            }
             s.host.typed(mut s.surface.inner.window, old, s.editor.value, s.editor.selection.caret, now_ns)
         }
         return s.wants()
     }
     if kind == ui.android.EV_SUBMIT {
-        let .Some(field) = host.typing(s.surface.inner.window) else { return s.wants() }
+        let field = host.typing(s.surface.inner.window)
+        s.down = .None
         s.route(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.tokens.KEY_ENTER.to_i32(), b: 0, t_ns: now_ns })
         // Blood's view moves to the next field by itself.
-        let _ = s.host.entered(mut s.surface.inner.window, field)
+        if field is .Some(f) { let _ = s.host.entered(mut s.surface.inner.window, f) }
         return s.wants()
     }
     if kind == ui.engine.EV_RESIZE {
         s.wide = a
         s.tall = b
     }
+    if kind == ui.engine.EV_DOWN { s.down = .Some(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }) }
+    if kind == ui.engine.EV_KEY { s.down = .None }
     // The app ends above the keyboard.
     let low = if kind == ui.engine.EV_RESIZE && b > s.covered { b - s.covered } else { b }
     s.route(ui.engine.HostEvent { kind, mods, a, b: low, t_ns: now_ns })
@@ -146,31 +158,72 @@ fn Live.handle(
 
 fn Live.route(mut s: Live, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
     for e in s.host.read(s.surface.inner.window, ev, false) {
-        s.host.before(e, mut s.surface.inner.window)
-        ui.android.route_with(mut s.surface.inner.window, mut s.host.model, e, app.draw, host.on)
+        let to = s.host.before(e, mut s.surface.inner.window)
+        ui.android.route_with(mut s.surface.inner.window, mut s.host.model, to, app.draw, host.on)
         if e.kind == ui.engine.EV_SCROLL { s.at_end = !s.surface.inner.window.wants_frame() }
     }
 }
 
 /// Lays Android's text box over the field in focus.
 fn Live.place_editor(mut s: Live) {
+    if host.area(s.surface.inner.window) is .Some(a) { s.place_area(a); return }
     let .Some(f) = host.typing(s.surface.inner.window) else { s.field = ui.Id.none(); return }
     let secret = vein.purpose(f.code) is .Secret
-    // The box has what people typed. The app can have changed it since.
-    let same = f.id == s.field && if secret { vein.dots(s.editor.value) == f.value } else { s.editor.value == f.value }
-    if !same {
-        s.field = f.id
-        s.editor.set(f.value.clone(), f.value.len, f.value.len)
+    s.fill_editor(f.id, f.value, if secret { vein.dots(s.editor.value) == f.value } else { s.editor.value == f.value })
+    s.editor.placeholder = f.hint.clone()
+    // Blood's text box has no keyboard for emails.
+    s.editor.keyboard = match vein.purpose(f.code) { .Text => .Text, .Email => .Plain, .Number => .Number, .Link => .Link, .Secret => .Password }
+    s.editor.action = match vein.enter(f.code) { .Done => .Done, .Next => .Next, .Search => .Search, .Send => .Send, .Go => .Go }
+    s.editor.size = ui.android.Editor {}.size
+    s.editor.line_height = ui.android.Editor {}.line_height
+    let _ = s.surface.overlay(f.id)
+}
+
+/// The text box has what people typed. The app can have changed it since, and then it is not the `same`.
+fn Live.fill_editor(mut s: Live, id: ui.Id, value: str, same: bool) {
+    if id != s.field || !same {
+        s.field = id
+        s.editor.set(value.clone(), value.len, value.len)
     }
     let t = s.host.model.env.colours()
     s.editor.rgb = vein.hex(t.text)
     s.editor.hint_rgb = vein.hex(t.muted)
     s.editor.caret_rgb = .Some(vein.hex(t.accent))
-    s.editor.placeholder = f.hint.clone()
-    // Blood's text box has no keyboard for emails.
-    s.editor.keyboard = match vein.purpose(f.code) { .Text => .Text, .Email => .Plain, .Number => .Number, .Link => .Link, .Secret => .Password }
-    s.editor.action = match vein.enter(f.code) { .Done => .Done, .Next => .Next, .Search => .Search, .Send => .Send, .Go => .Go }
-    let _ = s.surface.overlay(f.id)
+}
+
+/// The same for a field with several lines.
+fn Live.place_area(mut s: Live, a: host.Area) {
+    if a.id == s.field && host.is_old(s.surface.inner.window) { let _ = s.surface.overlay(a.id); return }
+    let new = a.id != s.field
+    s.fill_editor(a.id, a.value, s.editor.value == a.value)
+    let node = a.node
+    s.editor.placeholder = ""
+    if a.value.len == 0 {
+        // An empty field shows its hint.
+        let at = s.surface.inner.window.slab.v.decl.text_at[node].to_u64()
+        let len = s.surface.inner.window.slab.v.decl.text_len[node].to_u64()
+        s.editor.placeholder = (std.text.from_utf8_slice(s.surface.inner.window.slab.v.decl.bytes.view_of()[at..at + len]) catch { _ => "" }).clone()
+    }
+    s.editor.keyboard = .Message
+    s.editor.action = .Newline
+    let font = s.surface.inner.window.slab.v.decl.font[node]
+    s.editor.size = font.effective_pt()
+    s.editor.line_height = font.line_height
+    let _ = s.surface.overlay(a.id)
+    let (text, _) = a.place(s.surface.inner.window)
+    // Blood does not tell where the caret is, so `Device.java` looks.
+    let now = "${a.id.bits} ${s.editor.selection.caret} ${a.value.len} ${s.editor.revision} ${text.w} ${s.host.model.env.typing}"
+    if now == s.asked { return }
+    s.asked = now
+    let m = vein.Message.new("pen")
+    m.add("${a.id.bits}")
+    if new && s.down is .Some(d) {
+        // The caret goes to where the finger is.
+        m.add("${d.a.to_f32() / 16.0 - text.x}")
+        m.add("${d.b.to_f32() / 16.0 - text.y}")
+        m.add("${a.value.len}")
+    }
+    s.host.model.env.calls.push(move m)
 }
 
 /// What the view should do next. It only gets the back button while there is a page to go back to, so

@@ -9,5 +9,5 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.web", source: .Blood },
     ]
-    ffi: Ffi { symbols: ["page_turns", "page_depth", "page_path", "page_visit", "tell_app", "app_calls", "open_surface", "close_surface", "step_surface", "edit_surface", "tab_away", "field_code", "field_hint", "read_surface_*", "onevein_width"], common: Link { ld_flags: ["--allow-undefined"] } }
+    ffi: Ffi { symbols: ["page_turns", "page_depth", "page_path", "page_visit", "tell_app", "app_calls", "open_surface", "close_surface", "step_surface", "edit_surface", "tab_away", "enter_sends", "field_code", "field_hint", "field_cut", "read_surface_*", "onevein_width"], common: Link { ld_flags: ["--allow-undefined"] } }
 }

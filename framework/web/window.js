@@ -11,6 +11,7 @@ export * from './blood_window.js'
 
 const DOWN_MOVE_UP = [4, 3, 5]
 const FINGER = 0x40000000 // vein.FINGER
+const PULL = 0x20000000 // vein.PULL
 
 let finger = false
 let when = 0
@@ -69,6 +70,9 @@ function lend(app, bytes, use) {
     use(at, bytes.length)
   })
 }
+
+/// What the next step is about, if not what Blood's page says.
+let instead = null
 
 /// Makes the page draw. This event does nothing else.
 const draw = () => document.querySelector('#surface').dispatchEvent(new PointerEvent('pointerleave'))
@@ -384,12 +388,15 @@ function linked() {
   try { return location.hash.startsWith('#/') ? decodeURI(location.hash.slice(2)) : '' } catch { return '' }
 }
 
-// Blood lays an input over every field, and the browser draws its text. It has to look like `vein.field`.
+// Blood lays an input over every field, and the browser draws its text. It has to look like `vein.field` and
+// `vein.area`.
 const style = document.createElement('style')
 style.textContent = `
   #access input { font: 16px system-ui, sans-serif; padding: 0 14px; color: var(--ink, #18181b); caret-color: var(--accent, currentColor) }
-  #access input::placeholder { color: var(--muted, #71717a); opacity: 1 }
-  #access input:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 0; border-radius: 12px }
+  #access textarea { font: 16px/20px system-ui, sans-serif; padding: 10px 14px; margin: 0; border: 0; background: none; color: var(--ink, #18181b); caret-color: var(--accent, currentColor); position: absolute; pointer-events: auto; resize: none; overscroll-behavior: contain; user-select: text }
+  #access input { touch-action: pan-x }
+  #access input::placeholder, #access textarea::placeholder { color: var(--muted, #71717a); opacity: 1 }
+  #access textarea:focus-visible, #access input:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 0; border-radius: 12px }
 `
 document.head.append(style)
 
@@ -400,9 +407,27 @@ const PURPOSES = [
 ]
 const ENTERS = ['done', 'next', 'search', 'send', 'go']
 
+/// Blood's page asks this which element a new field needs. See `build_web` in cli/build.blood.
+globalThis.oneveinField = id => (running?.call.field_code(running.handle, id) === 0 ? 'textarea' : 'input')
+
+/// Whether the text of a field scrolls inside of it, because the field may not grow any more.
+const rolls = field => field.tagName === 'TEXTAREA' && field.scrollHeight > field.clientHeight + 1
+
+/// Cuts a field with several lines where its page is cut. Its ring shows around the sides that are not.
+function cutField(app, field, id) {
+  const roll = rolls(field)
+  field.style.overflowY = roll ? 'auto' : 'hidden'
+  field.style.touchAction = roll ? 'pan-y' : 'none'
+  borrow(app, 16, at => {
+    if (!app.call.field_cut(app.handle, id, at, 4)) return
+    const cut = [...new Float32Array(app.call.memory.buffer, at, 4)]
+    field.style.clipPath = `inset(${cut.map(n => (n > 0.5 ? n : -4) + 'px').join(' ')})`
+  })
+}
+
 /// Gives new inputs their hint and the right keyboard for a phone.
 function prepareFields(app) {
-  for (const input of document.querySelectorAll('#access input')) {
+  for (const input of document.querySelectorAll('#access input, #access textarea')) {
     const id = BigInt('0x' + input.dataset.id)
     if (!input.value && !input.placeholder) {
       input.placeholder = borrow(app, 512, at => {
@@ -410,7 +435,14 @@ function prepareFields(app) {
         return new TextDecoder().decode(new Uint8Array(app.call.memory.buffer, at, length))
       })
     }
+    if (input.tagName === 'TEXTAREA') cutField(app, input, id)
     if (input.enterKeyHint) continue
+    if (input.tagName === 'TEXTAREA') {
+      input.setAttribute('enterkeyhint', 'enter')
+      // The browser edits and undoes the text itself, and Blood's page picks up what changed.
+      input.onbeforeinput = input.onpaste = input.onkeydown = null
+      continue
+    }
     const code = app.call.field_code(app.handle, id)
     for (const [name, value] of Object.entries(PURPOSES[code & 7] ?? {})) input.setAttribute(name, value)
     input.setAttribute('enterkeyhint', ENTERS[code >> 4] ?? 'done')
@@ -424,17 +456,74 @@ function followEnter(app) {
   const ENTER = 13
   document.querySelector('#access').addEventListener('keydown', e => {
     const input = e.target
-    if (e.key !== 'Enter' || e.isComposing || e.repeat || input.tagName !== 'INPUT') return
+    if (e.key !== 'Enter' || e.isComposing || e.repeat) return
+    if (input.tagName === 'TEXTAREA') {
+      if (finger || e.shiftKey || !app.call.enter_sends(app.handle)) return
+      e.preventDefault()
+      app.ui.step(performance.now(), KEY, 0, ENTER)
+      draw()
+      return
+    }
+    if (input.tagName !== 'INPUT') return
     e.preventDefault()
     app.ui.step(performance.now(), KEY, 0, ENTER)
     draw()
     if (!finger || document.activeElement !== input || input.enterKeyHint === 'send') return
     if (input.enterKeyHint === 'next' && goAway(app, false)) return
-    const all = [...document.querySelectorAll('#access input')]
+    const all = [...document.querySelectorAll('#access input, #access textarea')]
     const next = input.enterKeyHint === 'next' ? all[all.indexOf(input) + 1] : null
     if (next) next.focus()
     else input.blur()
   })
+}
+
+/// A finger that starts on a field moves the page, as it does anywhere else. A tap opens the keyboard, and the
+/// browser does that.
+function dragFields(app) {
+  const access = document.querySelector('#access')
+  const surface = document.querySelector('#surface')
+  let start = null
+  const point = e => {
+    const box = surface.getBoundingClientRect()
+    return [e.clientX - box.left, e.clientY - box.top]
+  }
+  const step = (kind, [x, y]) => {
+    instead = [kind, PULL, Math.round(x * 16), Math.round(y * 16)]
+    draw()
+  }
+  const [DOWN, MOVE, UP] = DOWN_MOVE_UP
+  access.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || !e.isPrimary || !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return
+    e.stopPropagation()
+    start = { at: point(e), moves: false }
+  }, true)
+  access.addEventListener('pointermove', e => {
+    if (!start || !e.isPrimary) return
+    e.stopPropagation()
+    const now = point(e)
+    const [across, down] = [Math.abs(now[0] - start.at[0]), Math.abs(now[1] - start.at[1])]
+    if (!start.moves) {
+      if (down < 10 || across > down || rolls(e.target)) return
+      start.moves = true
+      step(DOWN, start.at)
+    }
+    step(MOVE, now)
+  }, true)
+  for (const type of ['pointerup', 'pointercancel']) {
+    access.addEventListener(type, e => {
+      if (!start || !e.isPrimary) return
+      e.stopPropagation()
+      if (start.moves) step(UP, point(e))
+      start = null
+    }, true)
+  }
+  // The wheel moves the page too, unless the text itself has to scroll.
+  access.addEventListener('wheel', e => { if (rolls(e.target)) e.stopPropagation() }, { passive: true })
+  // The browser would move the page to show the caret. The app does that itself.
+  document.addEventListener('scroll', e => {
+    const box = e.target === document ? document.scrollingElement : e.target
+    if (!/^(INPUT|TEXTAREA)$/.test(box.tagName)) box.scrollTop = box.scrollLeft = 0
+  }, true)
 }
 
 /// Scrolls the next control into sight and gives it the focus. Returns whether it was out of sight. The browser
@@ -501,16 +590,20 @@ export async function openWindow(...args) {
   running = app
   night.addEventListener('change', () => tell(app, look()))
   ui.step = (now, kind = 0, mods = 0, a = 0, b = 0) => {
+    if (instead) [kind, mods, a, b] = instead
+    instead = null
     const out = finger && DOWN_MOVE_UP.includes(kind)
       ? step.call(ui, when || now, kind, mods | FINGER, a, b)
       : step.call(ui, now, kind, mods, a, b)
     addPictures(out)
     follow()
     calls(app)
-    prepareFields(app)
+    // Blood's page lays the fields out after this step.
+    queueMicrotask(() => prepareFields(app))
     return out
   }
   followEnter(app)
   followTab(app)
+  dragFields(app)
   return ui
 }

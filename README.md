@@ -157,6 +157,17 @@ vein.field(mut v, s.env, "email", s.email, f, |move t| Msg.Email(move t), .None)
   `Done`, `Search` and `Go` close the keyboard. The last argument is a message to send when it is pressed.
 - `s.env.type_in("email")` lets people type in that field right away.
 
+`vein.area` is the same for longer texts. It grows with what is typed, and is as good in a page that scrolls:
+
+```blood
+let a = vein.Area { label: "Note", lines: 3, most: 8 }
+vein.area(mut v, s.env, "note", s.note, a, |move t| Msg.Note(move t), .None)
+```
+
+It starts with room for 3 lines and stops growing at 8. Without `most` it never stops. The last argument is a
+message for the Enter key, as in a chat: on a computer, Enter then sends it, and Shift and Enter start a new
+line. On a phone, Enter always starts a new line.
+
 While the keyboard is open, the app gets the space above it and `vein.tabs` hides.
 
 ## Saving
@@ -344,7 +355,8 @@ nothing was compared with Flutter.
   signed with Android Studio's test key.
 - **Lists:** they only scroll up and down, and have no scroll bar.
 - **Web:** finger scrolling was tried with simulated touches, not on a real phone.
-- **Typing:** a field has one line. Android has no @ key in front for `Email`.
+- **Typing:** the words in a `vein.area` all look the same, with no bold or links. Android has no @ key in
+  front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two

@@ -1,0 +1,106 @@
+/// A field with several lines. While somebody types in one, the device lays its own text box over it, so
+/// marking, copying and correcting words work the way people know them there. See `host/box.blood`.
+namespace vein
+
+/// How a field with several lines looks. Screen readers read out the `label`. An empty field shows the
+/// `hint`, or the label if there is none.
+pub struct Area {
+    label: str
+    hint: str = ""
+    /// It is at least this many lines tall, and grows with its text.
+    lines: u32 = 3
+    /// It is at most this many lines tall. More text scrolls inside. 0 is no limit.
+    most: u32 = 0
+}
+
+/// The field with several lines that somebody types in now, as the device's text box has it.
+@derive(Copy, Eq, Show)
+pub struct Pen {
+    id: u64 = 0
+    /// The text box shows the text, so the app does not.
+    over: bool = false
+    /// How tall the text is. 0 if the text box did not say.
+    tall: f32 = 0.0
+    /// Where the line with the caret starts and ends in the text.
+    top: f32 = 0.0
+    bottom: f32 = 0.0
+}
+
+/// Goes in front of a text that takes the place of all that was in the field. Nobody can type it.
+const WHOLE: str = "\u{1}"
+
+/// The message for a field with several lines that it holds `text` now.
+pub fn whole(text: str) -> str { joined(WHOLE, text) }
+
+fn joined(a: str, b: str) -> str {
+    let out = a.clone()
+    out.push(b)
+    out
+}
+
+/// Several lines of text that people can type in. The app keeps the text as `value`, and `send` gets the new
+/// text after every change. The Enter key starts a new line. With a message for `done`, Enter sends that on a
+/// computer, and a new line takes Shift and Enter. On a phone it stays a new line.
+///
+/// ```blood
+/// vein.area(mut v, s.env, "note", s.note, vein.Area { label: "Note" }, |move t| Msg.Note(move t), .None)
+/// ```
+pub fn area<Msg>(
+    mut v: ui.View<Msg>, env: Env, key: str, value: str, a: Area, send: |move str| -> Msg, move done: Option<Msg>,
+) {
+    let t = env.colours()
+    let mac = env.platform is .Mac
+    // The text box and the app draw the lines equally far apart. On Apple's devices Blood only knows the height
+    // that the font has by itself, which is this.
+    let line = match env.platform { .Mac => 16.5, .Ios => 19.1, _ => 20.0 }
+    let font = ui.Font.sized(if mac { 14.0 } else { 16.0 }, ui.FACE_REGULAR)
+    if !(env.platform is .Mac | .Ios) { font.line_height = line; font.trim_line_height = false }
+    let pen = if env.pen.id == v.scope_id().child(key).bits { env.pen } else { Pen {} }
+    let ink = if value.len == 0 { t.muted } else { t.text }
+    let look = v.style(ui.Style {
+        color: .Some(if pen.over { ink.with_alpha(0.0) } else { ink })
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: if mac { 8.0 } else { 12.0 }
+        pad: ui.Insets.xy(SIDE, SIDE - 4.0)
+        font
+    })
+    let room = 2.0 * (SIDE - 4.0)
+    // The text box knows best how tall its text is.
+    let h: ui.Sizing = if pen.tall > 0.0 { .Fixed(pen.tall + room) } else { .Hug }
+    let hint = if a.hint.len > 0 { a.hint } else { a.label }
+    v.platform_field_with_hint(key, a.label, hint, value, ui.FieldSelection {}, 0, true, ui.FieldSpec { h, style: look })
+    if v.fields.len() == 0 { return }
+    let node = v.fields[v.fields.len() - 1].node.to_u64()
+    v.decl.min_h[node] = line * std.num.max(a.lines, 1).to_f32() + room
+    if a.most > 0 { v.decl.max_h[node] = line * std.num.max(a.most, a.lines).to_f32() + room }
+    // See `field`. This is too little to move the text.
+    if env.wanted.len > 0 && env.wanted == key { v.fields[v.fields.len() - 1].top_inset = 0.001 }
+    v.on_input() { move e =>
+        match e.kind {
+            .Text { text } => {
+                if text.starts_with(WHOLE) { .Send(send(text[WHOLE.len..text.len].clone())) } else { .Send(send(joined(value, text))) }
+            }
+            // Without a text box there is no caret, so this goes on at the end.
+            .Key { key, .. } => match key {
+                .Enter => .Send(send(joined(value, "\n")))
+                .Space => .Send(send(joined(value, " ")))
+                .Backspace => .Send(send(value[0..last_letter(value)].clone()))
+                _ => .Pass
+            }
+            _ => .Pass
+        }
+    }
+    if done is .Some(msg) { v.on_key(.Enter, ui.Mods {}, move msg) }
+}
+
+/// Where the last letter of `s` starts.
+fn last_letter(s: str) -> u64 {
+    let at = s.len
+    while at > 0 {
+        at -= 1
+        if starts(s, at) { break () }
+    }
+    at
+}

@@ -110,3 +110,16 @@ test "scrolls that wait for a frame are joined, and keep their order" {
     assert out.len() == 2 && out[0].b == -1500 && ui.engine.wheel_phase(out[1].mods) is .Ended
     assert !q.waiting()
 }
+
+test "a press on a field may only become a scroll" {
+    let t = Touch {}
+    let press = ui.engine.HostEvent { mods: FINGER | PULL, ..finger(ui.engine.EV_DOWN, 100, 600, 0) }
+    assert !t.read(press, false).any(|e| e.kind == ui.engine.EV_DOWN)
+    assert !t.read(finger(ui.engine.EV_UP, 100, 600, 40), false).any(|e| e.kind == ui.engine.EV_UP)
+    let _ = t.read(press, false)
+    assert !t.scrolls()
+    let moved = t.read(finger(ui.engine.EV_MOVE, 100, 560, 60), false)
+    assert t.scrolls() && moved.len() == 1 && moved[0].kind == ui.engine.EV_SCROLL
+    let _ = t.read(finger(ui.engine.EV_UP, 100, 560, 400), false)
+    assert !t.scrolls()
+}

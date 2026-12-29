@@ -1,0 +1,107 @@
+/// The device's own text box, which lies over a `vein.area` while somebody types in it. The Mac and the iPhone
+/// lay it with the messages below. Blood has one for Android, and in a browser every field is one.
+namespace host
+
+/// The field with several lines in focus.
+pub struct Area { id: ui.Id, node: u64, value: str }
+
+/// What the device's text box was told last.
+pub struct Box { id: u64 = 0, place: str = "", text: str = "" }
+
+pub fn area(w: ui.Scene<app.Msg>) -> Option<Area> {
+    let id = w.focused()
+    if id.is_none() { return .None }
+    for f in w.slab.v.fields {
+        if f.id != id || !(f.kind is .MultiLine) { continue }
+        let node = f.node.to_u64()
+        if node >= w.slab.shown.presented.len() { return .None }
+        let at = w.slab.v.decl.text_at[node].to_u64()
+        let value = std.text.from_utf8_slice(w.slab.v.decl.bytes.view_of()[at..at + f.value_len.to_u64()]) catch { _ => return .None }
+        return .Some(Area { id, node, value: value.clone() })
+    }
+    .None
+}
+
+/// Where the text of `a` is on the screen, and the part of its field that shows.
+pub fn Area.place(a: Area, w: ui.Scene<app.Msg>) -> (ui.Rect, ui.Rect) {
+    let around = w.slab.shown.presented[a.node]
+    (ui.engine.editor_text_rect(around, w.slab.shown.style[a.node].pad), ui.engine.clip_to(w.slab.shown.clip[a.node], around))
+}
+
+/// The app now has `text` in the field with several lines in focus.
+pub fn Host.fill(mut h: Host, mut w: ui.Scene<app.Msg>, text: str, draw: |app.State, mut ui.View<app.Msg>| -> ()) {
+    w.input_with(mut h.model, .Commit { text: vein.whole(text) }, draw, on)
+}
+
+/// Passes on what the device's text box said. `pen` has the number of the field, how tall the text is, where
+/// the line with the caret starts and ends, and the text if it changed. `enter` is the Enter key, where it
+/// does not start a new line.
+pub fn Host.write(mut h: Host, mut w: ui.Scene<app.Msg>, draw: |app.State, mut ui.View<app.Msg>| -> ()) {
+    for m in std.mem.replace(mut h.model.env.news, []) {
+        let id = std.num.parse_u64(m.text(1)) catch { _ => continue }
+        if id == 0 || w.focused().bits != id { continue }
+        if m.text(0) == "enter" { w.input_with(mut h.model, .Key { key: .Enter }, draw, on); continue }
+        h.model.env.pen = vein.Pen {
+            id
+            over: !(h.model.env.platform is .Android)
+            tall: m.number(2).to_f32() / 16.0
+            top: m.number(3).to_f32() / 16.0
+            bottom: m.number(4).to_f32() / 16.0
+        }
+        if m.parts.len() < 6 { continue }
+        h.box.text = m.text(5)
+        h.fill(mut w, m.text(5), draw)
+    }
+}
+
+/// Whether the screen is older than the app. Then a field may still show less than what was typed.
+pub fn is_old(w: ui.Scene<app.Msg>) -> bool { w.pending is .Rebuild { cause: _ } }
+
+/// Lays the text box over the field with several lines in focus, or takes it away.
+fn Host.lay_box(mut h: Host, mut w: ui.Scene<app.Msg>) {
+    if is_old(w) { return }
+    let now = area(w)
+    let id = if now is .Some(a) { a.id.bits } else { 0 }
+    if h.model.env.pen.over && h.model.env.pen.id != id {
+        // The app shows its text again before the box goes.
+        h.model.env.pen = vein.Pen {}
+        w.invalidate()
+        return
+    }
+    let .Some(a) = now else {
+        if h.box.id != 0 {
+            h.box = Box {}
+            h.model.env.calls.push(vein.Message.new("box"))
+        }
+        return
+    }
+    let t = h.model.env.colours()
+    let font = w.slab.v.decl.font[a.node]
+    let (text, seen) = a.place(w)
+    let sends = if enter_sends(w) { "1" } else { "0" }
+    let place = "${text.x} ${text.y} ${text.w} ${text.h} ${seen.x} ${seen.y} ${seen.w} ${seen.h} ${font.effective_pt()} ${vein.hex(t.text)} ${vein.hex(t.accent)} $sends"
+    let same = h.box.id == id && h.box.text == a.value
+    if same && h.box.place == place { return }
+    let m = vein.Message.new("box")
+    m.add("$id")
+    // The caret of a new box goes to where the field was clicked.
+    m.add(if h.clicked { "$place ${h.x} ${h.y}" } else { place.clone() })
+    m.add(name(w, a.node))
+    if !same { m.add(a.value) }
+    h.model.env.calls.push(move m)
+    h.box = Box { id, place: move place, text: a.value.clone() }
+}
+
+/// Whether the app has a message for the Enter key in the field in focus.
+pub fn enter_sends(w: ui.Scene<app.Msg>) -> bool { ui.bound_owned_key_slot(w, .Enter, ui.Mods {}) is .Some(_) }
+
+/// What screen readers call the field `node`.
+fn name(w: ui.Scene<app.Msg>, node: u64) -> str {
+    for m in w.slab.v.decl.marks {
+        if m.node.to_u64() != node { continue }
+        let .Some((at, len)) = m.field_label else { continue }
+        let text = std.text.from_utf8_slice(w.slab.v.decl.bytes.view_of()[at.to_u64()..at.to_u64() + len.to_u64()]) catch { _ => return "" }
+        return text.clone()
+    }
+    ""
+}

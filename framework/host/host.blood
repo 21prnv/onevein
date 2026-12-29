@@ -31,6 +31,15 @@ pub struct Host {
     tries: u32 = 0
     /// What the Tab key goes to, once it is in sight.
     next: ui.Id = ui.Id.none()
+    /// The device's text box, as this code left it.
+    box: Box = Box {}
+    /// Where the mouse or the finger is.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// Whether that was used last, and not a key.
+    clicked: bool = false
+    /// On a phone, a finger that came down on a field.
+    down: Option<ui.engine.HostEvent> = .None
     touch: vein.Touch = vein.Touch {}
     queue: vein.Queue = vein.Queue {}
 }
@@ -99,16 +108,39 @@ impl ui.App<app.Msg> for Host {
 /// frame, so a slow frame can not lose any. `held` means a control follows the finger.
 pub fn Host.read(mut h: Host, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
     if ev.kind == ui.engine.EV_RESIZE { h.wide = ev.a.to_f32() / 16.0 }
+    // The text box did not get this key, so it has to take the keyboard again.
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT { h.box.place = "" }
     if h.swipe_back(ev) { return [] }
     if ev.kind == ui.engine.EV_KEY && ev.a == ui.tokens.KEY_TAB.to_i32() && h.step(w, ui.engine.mac_mods(ev.mods).shift) { return [] }
     // A finger that lands on a moving list only holds it.
     if ev.kind == ui.engine.EV_DOWN && ev.mods & vein.FINGER != 0 && h.model.env.swinging() { h.touch.gliding = true }
     let only_scrolls = true
-    for e in h.touch.read(ev, held) {
-        if e.kind != ui.engine.EV_SCROLL { only_scrolls = false }
-        h.queue.add(e)
+    for part in h.wait(w, ev) {
+        for e in h.touch.read(part, held) {
+            if e.kind != ui.engine.EV_SCROLL { only_scrolls = false }
+            h.queue.add(e)
+        }
     }
     if only_scrolls { [] } else { h.queue.take() }
+}
+
+/// A finger that comes down on a field only does something there when it lets go. If it moves on, it moves the
+/// page, and the keyboard stays closed. In a browser `dragFields` does this.
+fn Host.wait(mut h: Host, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent) -> Vec<ui.engine.HostEvent> {
+    let ios = h.model.env.platform is .Ios
+    if !(ios || h.model.env.platform is .Android) { return [ev] }
+    if ev.kind == ui.engine.EV_DOWN {
+        h.down = .None
+        if h.touch.gliding || vein.field_at(w, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) is .None { return [ev] }
+        h.down = .Some(ev)
+        if ios { return [ui.engine.HostEvent { mods: ev.mods | vein.PULL, ..ev }] }
+        // Scrolls go to where the pointer is.
+        return [ui.engine.HostEvent { kind: ui.engine.EV_MOVE, ..ev }]
+    }
+    let .Some(down) = h.down else { return [ev] }
+    if ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_BLUR || h.touch.scrolls() { h.down = .None; return [ev] }
+    if ev.kind == ui.engine.EV_UP { h.down = .None; return [down, ev] }
+    [ev]
 }
 
 /// On the iPhone, a swipe from the left edge pulls the page back. Returns whether it used `ev`.
@@ -158,8 +190,8 @@ fn Host.swipe_back(mut h: Host, ev: ui.engine.HostEvent) -> bool {
     }
 }
 
-/// Runs before `ev` is routed.
-pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg>) {
+/// Runs before `ev` is routed, and returns what to route.
+pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg>) -> ui.engine.HostEvent {
     let was = h.model.env.moving()
     h.model.env.note(ev)
     if ev.kind == ui.engine.EV_TICK && h.model.env.tick(ev.t_ns) { w.invalidate() }
@@ -168,6 +200,14 @@ pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg
     for id in std.mem.replace(mut h.model.env.answered, []) {
         w.later.push(ui.engine.Later<app.Msg> { due_ns: 0, msg: .Vein(.Answer(id)) })
     }
+    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE { h.x = ev.a.to_f32() / 16.0; h.y = ev.b.to_f32() / 16.0 }
+    if ev.kind == ui.engine.EV_DOWN { h.clicked = true }
+    if ev.kind == ui.engine.EV_KEY { h.clicked = false }
+    if ev.kind != ui.engine.EV_SCROLL { return ev }
+    let .Some(moved) = h.model.env.roll(w, h.x, h.y, -ev.b.to_f32() / 16.0) else { return ev }
+    if moved { w.invalidate() }
+    // Blood still has to know that there was a scroll, so that the finger does not count as a tap.
+    ui.engine.HostEvent { a: 0, b: 0, ..ev }
 }
 
 /// Runs after `ev` was routed. `changed` is whether that changed the screen. A glide that has nothing
@@ -185,6 +225,10 @@ pub fn Host.busy(h: Host) -> bool { h.queue.waiting() || h.touch.gliding || h.mo
 /// Runs after every frame.
 pub fn Host.settle(mut h: Host, mut w: ui.Scene<app.Msg>) {
     h.focus(mut w)
+    if h.model.env.platform is .Mac | .Ios { h.lay_box(mut w) } else if h.model.env.pen.id != 0 && h.model.env.pen.id != w.focused().bits {
+        h.model.env.pen = vein.Pen {}
+        h.model.env.stir = true
+    }
     h.model.env.measure(w)
     h.model.env.reveal(w)
     h.watch_pictures(w)

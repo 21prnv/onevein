@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import "box.h"
 #import "photo.h"
 #import "place.h"
 #import "remind.h"
@@ -524,6 +525,8 @@ static void handle(NSArray<NSData *> *parts) {
     } else if ([name isEqualToString:@"discard"]) {
         NSURL *file = onevein_photo_file(text(parts, 1));
         if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+    } else if ([name isEqualToString:@"box"]) {
+        onevein_box(parts, ^(NSArray *all) { tell(all); });
     } else if ([name isEqualToString:@"note"]) {
         NSLog(@"OneVein: %@", text(parts, 1));
     }

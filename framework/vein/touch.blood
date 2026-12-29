@@ -2,6 +2,9 @@ namespace vein
 
 /// Added to an event's `mods` by a platform when the pointer is a finger. The other bits are taken.
 pub const FINGER: u32 = 0x4000_0000
+/// With `FINGER`, on a press: it may only become a scroll, and never a tap. Presses on fields start like this, so
+/// that a drag does not give the field the focus.
+pub const PULL: u32 = 0x2000_0000
 
 /// How far a finger moves before a press becomes a scroll, in sixteenths of a point.
 const SLOP: f32 = 128.0
@@ -70,6 +73,9 @@ fn Touch.pass(mut t: Touch, ev: ui.engine.HostEvent) -> Vec<ui.engine.HostEvent>
     [ev]
 }
 
+/// Whether the finger moves the page.
+pub fn Touch.scrolls(t: Touch) -> bool { t.stage is .Scroll }
+
 /// The events the app should get for `ev`. `held` means a control, such as a slider, follows the finger.
 pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
     if ev.kind == ui.engine.EV_TICK {
@@ -78,7 +84,7 @@ pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.e
     }
     let ends = ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_RESIZE
     if !ends && ev.mods & FINGER == 0 { return t.pass(ev) }
-    let plain = ui.engine.HostEvent { mods: ev.mods & ~FINGER, ..ev }
+    let plain = ui.engine.HostEvent { mods: ev.mods & ~(FINGER | PULL), ..ev }
     if ends {
         let was = t.stage
         let glided = t.gliding
@@ -90,7 +96,7 @@ pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.e
     }
     match ev.kind {
         ui.engine.EV_DOWN => {
-            let quiet = t.gliding
+            let quiet = t.gliding || ev.mods & PULL != 0
             t.gliding = false
             t.stage = .Down { quiet }
             t.x = ev.a
