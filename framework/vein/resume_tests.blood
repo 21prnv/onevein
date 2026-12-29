@@ -25,7 +25,7 @@ test "a new version goes on where the old one was" {
     env.tabs(["list", "settings"])
     env.get("a", "https://example.com/a")
     env.resume(std.mem.replace(mut old.env, Env {}))
-    assert env.path() == "note/4" && env.depth() == 1 && env.tab == 0 && env.scroll(9).offset == 120.0
+    assert env.path() == "note/4" && env.depth() == 1 && env.tab == 0 && env.scroll(9, 0).offset == 120.0
     assert env.load("a") is .Waiting && env.body("a") == "[1,2]"
     assert env.load("b") is .Failed && env.status("b") == 404 && env.load("c") is .Idle
 }

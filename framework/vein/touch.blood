@@ -42,7 +42,7 @@ pub struct Touch {
     cut: bool = false
 }
 
-fn scroll(phase: ui.ScrollPhase, glide: ui.ScrollPhase, x: f32, y: f32, t_ns: u64) -> ui.engine.HostEvent {
+fn wheel(phase: ui.ScrollPhase, glide: ui.ScrollPhase, x: f32, y: f32, t_ns: u64) -> ui.engine.HostEvent {
     let mods = ui.engine.pack_wheel_mods(ui.Mods {}, phase, glide, true)
     ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a: std.f32.round(x).to_i32(), b: std.f32.round(y).to_i32(), t_ns }
 }
@@ -84,8 +84,8 @@ pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.e
         let glided = t.gliding
         t.stage = .Up
         t.gliding = false
-        return if was is .Scroll { [scroll(.Cancelled, .None, 0.0, 0.0, ev.t_ns), plain] }
-            else if glided { [scroll(.None, .Cancelled, 0.0, 0.0, ev.t_ns), plain] }
+        return if was is .Scroll { [wheel(.Cancelled, .None, 0.0, 0.0, ev.t_ns), plain] }
+            else if glided { [wheel(.None, .Cancelled, 0.0, 0.0, ev.t_ns), plain] }
             else { [plain] }
     }
     match ev.kind {
@@ -97,7 +97,7 @@ pub fn Touch.read(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.e
             t.y = ev.b
             t.path.clear()
             t.path.push(Step { x: ev.a, y: ev.b, t_ns: ev.t_ns })
-            if quiet { [scroll(.None, .Ended, 0.0, 0.0, ev.t_ns), point(ev.a, ev.b, ev.t_ns)] } else { [plain] }
+            if quiet { [wheel(.None, .Ended, 0.0, 0.0, ev.t_ns), point(ev.a, ev.b, ev.t_ns)] } else { [plain] }
         }
         ui.engine.EV_MOVE => t.moved(plain, held)
         ui.engine.EV_UP => {
@@ -121,7 +121,7 @@ fn Touch.moved(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engi
         .Scroll => {
             t.x = ev.a
             t.y = ev.b
-            [scroll(.Changed, .None, dx, dy, ev.t_ns)]
+            [wheel(.Changed, .None, dx, dy, ev.t_ns)]
         }
         .Down { quiet } => {
             if held { return [ev] }
@@ -132,7 +132,7 @@ fn Touch.moved(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engi
             t.y = ev.b
             // Leave the slop out, so the content does not jump when it starts to move.
             let part = 1.0 - SLOP / far
-            let first = scroll(.Began, .None, dx * part, dy * part, ev.t_ns)
+            let first = wheel(.Began, .None, dx * part, dy * part, ev.t_ns)
             if quiet { [first] } else { [ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a: 0, b: 0, t_ns: ev.t_ns }, first] }
         }
     }
@@ -141,7 +141,7 @@ fn Touch.moved(mut t: Touch, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engi
 /// Ends a scroll, with a glide if the finger was still moving.
 fn Touch.let_go(mut t: Touch, now_ns: u64) -> Vec<ui.engine.HostEvent> {
     let recent = [p for p in t.path if p.t_ns + RECENT >= now_ns]
-    let end = scroll(.Ended, .None, 0.0, 0.0, now_ns)
+    let end = wheel(.Ended, .None, 0.0, 0.0, now_ns)
     if recent.len() < 2 { return [end] }
     let (a, b) = (recent[0], recent[recent.len() - 1])
     if b.t_ns <= a.t_ns { return [end] }
@@ -152,7 +152,7 @@ fn Touch.let_go(mut t: Touch, now_ns: u64) -> Vec<ui.engine.HostEvent> {
     t.gliding = true
     t.now_ns = now_ns
     // One event with both parts, so a list past its end knows to wait for the glide.
-    [scroll(.Ended, .Began, 0.0, 0.0, now_ns)]
+    [wheel(.Ended, .Began, 0.0, 0.0, now_ns)]
 }
 
 /// The next part of the glide.
@@ -166,7 +166,7 @@ fn Touch.glide(mut t: Touch, now_ns: u64) -> ui.engine.HostEvent {
     t.vx *= left
     t.vy *= left
     if t.vx.abs() < SLOWEST && t.vy.abs() < SLOWEST { t.gliding = false }
-    scroll(.None, if t.gliding { .Changed } else { .Ended }, x, y, now_ns)
+    wheel(.None, if t.gliding { .Changed } else { .Ended }, x, y, now_ns)
 }
 
 /// Ends the glide, because nothing on screen can move any further.

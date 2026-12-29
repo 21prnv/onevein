@@ -29,6 +29,8 @@ pub fn Ruler.learn(b: Ruler, d: ui.engine.Decl, ask: |[u8], f32, u32| -> f32) {
     defer { std.hot.box_put<Words>(b.words, move w) }
     if w.known.len() > MOST { w.known = Map.new<u64, f32>() }
     for i in 0..d.text_len.len() {
+        // Other boxes only carry notes.
+        if !(d.kind[i] is .Text | .Button) { continue }
         let (from, to) = span(d.bytes, d.text_at[i], d.text_len[i])
         if from == to { continue }
         let (size, face) = (d.font[i].effective_pt(), d.font[i].face.to_u32())

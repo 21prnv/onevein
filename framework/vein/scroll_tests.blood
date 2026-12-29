@@ -4,9 +4,9 @@ const FRAME: u64 = 16_000_000
 
 fn env(platform: Platform) -> Env { Env { platform } }
 
-fn drag(phase: ui.ScrollPhase, glide: ui.ScrollPhase) -> ui.engine.HostEvent { scroll(phase, glide, 0.0, 0.0, 0) }
+fn drag(phase: ui.ScrollPhase, glide: ui.ScrollPhase) -> ui.engine.HostEvent { wheel(phase, glide, 0.0, 0.0, 0) }
 
-fn move_list(mut e: Env, dy: f32) { e.on(.Scroll { id: ui.key("a").bits, dy, view: 500.0, most: 1000.0, foot: 0.0 }) }
+fn move_list(mut e: Env, dy: f32) { e.on(.Scroll { id: 1, key: ui.key("a").bits, dy, view: 500.0, most: 1000.0, foot: 0.0 }) }
 
 test "a list stops at both ends" {
     let e = env(.Android)
@@ -55,9 +55,140 @@ test "a glide into the end bounces once" {
 }
 
 test "only the rows on screen are drawn" {
-    let at = rows(10_000, 56.0, 280_000.0, 700.0)
+    let e = env(.Web)
+    let at = e.rows(1, 56.0, 10_000, 280_000.0, 700.0)
     assert at.first == 4998 && at.anchor == 5000 && at.end - at.first < 20
-    assert rows(3, 56.0, 0.0, 700.0).end == 3 && rows(0, 56.0, 0.0, 700.0).end == 0
-    let pulled = rows(10_000, 56.0, -30.0, 700.0)
+    assert e.rows(1, 56.0, 3, 0.0, 700.0).end == 3 && e.rows(1, 56.0, 0, 0.0, 700.0).end == 0
+    let pulled = e.rows(1, 56.0, 10_000, -30.0, 700.0)
     assert pulled.first == 0 && pulled.top == 30.0
+}
+
+/// A list with a page to open. Every third row is 100 points tall, the others are 40.
+struct Rows { env: Env, count: u64 = 1000 }
+
+enum Tap { Vein(Event), Text(str) }
+
+fn draw_rows(s: Rows, mut v: ui.View<Tap>) {
+    list(mut v, s.env, "a", s.count, 60.0, |e| Tap.Vein(e)) { mut v, i =>
+        v.col_ix(i, ui.Box { h: .Fixed(if i % 3 == 0 { 100.0 } else { 40.0 }) }) { mut v => v.text("n", "$i", ui.StyleId.none()) }
+    }
+}
+
+/// A page with 20 fields.
+fn draw_form(s: Rows, mut v: ui.View<Tap>) {
+    scroll(mut v, s.env, "a", |e| Tap.Vein(e)) { mut v =>
+        for i in 0..20u64 {
+            v.spacer("s$i", .Fill, .Fixed(40.0))
+            field(mut v, s.env, "f$i", "", Field { label: "$i" }, |move t| Tap.Text(move t), .None)
+        }
+    }
+}
+
+/// Draws and measures until nothing moves any more.
+fn settle(mut s: Rows, mut w: ui.Scene<Tap>, mut now: u64) { settle_with(mut s, mut w, mut now, draw_rows) }
+
+fn settle_with(mut s: Rows, mut w: ui.Scene<Tap>, mut now: u64, draw: |Rows, mut ui.View<Tap>| -> ()) {
+    for _ in 0..20u64 {
+        now += FRAME
+        if s.env.tick(now) { w.invalidate() }
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        s.env.measure(w)
+        s.env.reveal(w)
+        if !s.env.stir { return }
+    }
+    assert false
+}
+
+/// Where row `i` is on the screen.
+fn where_is(s: Rows, i: u64) -> f32 { s.env.row_top(s.env.scrolls[0].id, 60.0, i) - s.env.offset("a") }
+
+test "rows can have any height" {
+    let s = Rows { env: env(.Web) }
+    let w = ui.Scene.open<Tap>(256, 400.0, 700.0)
+    let now: u64 = 0
+    settle(mut s, mut w, mut now)
+    // 60 is the true average, so the list is as tall as guessed, but its rows are not where they were.
+    assert where_is(s, 3) == 180.0 && where_is(s, 1) == 100.0
+    s.env.scroll_to_row("a", 500)
+    w.invalidate()
+    settle(mut s, mut w, mut now)
+    assert where_is(s, 500) == 0.0
+    // Rows above that were never on the screen turn out to be something else, and what is there stays.
+    for _ in 0..50u64 {
+        let row = s.env.row_at(s.env.scrolls[0].id, 60.0, s.count, s.env.offset("a"))
+        let was = where_is(s, row)
+        s.env.on(.Scroll { id: s.env.scrolls[0].id, key: s.env.scrolls[0].key, dy: -30.0, view: 700.0, most: 90_000.0, foot: 0.0 })
+        w.invalidate()
+        settle(mut s, mut w, mut now)
+        assert (where_is(s, row) - was - 30.0).abs() < 0.1
+    }
+}
+
+test "a list can stay at its end" {
+    let s = Rows { env: env(.Android), count: 200 }
+    let w = ui.Scene.open<Tap>(256, 400.0, 700.0)
+    let now: u64 = 0
+    s.env.scroll_to_end("a")
+    settle(mut s, mut w, mut now)
+    assert where_is(s, 200) == 700.0 && s.env.at_end("a")
+    s.count = 210
+    w.invalidate()
+    settle(mut s, mut w, mut now)
+    assert where_is(s, 210) == 700.0
+    s.env.on(.Scroll { id: s.env.scrolls[0].id, key: s.env.scrolls[0].key, dy: -300.0, view: 700.0, most: 90_000.0, foot: 0.0 })
+    assert !s.env.at_end("a")
+    s.count = 5
+    w.invalidate()
+    settle(mut s, mut w, mut now)
+    assert s.env.offset("a") == 0.0
+}
+
+test "every page starts at its top, and keeps its place below another" {
+    let e = env(.Android)
+    e.tabs(["home", "settings"])
+    move_list(mut e, 300.0)
+    e.open("task/1")
+    assert e.slot(2, ui.key("a").bits) == 1
+    e.on(.Scroll { id: 2, key: ui.key("a").bits, dy: 50.0, view: 500.0, most: 1000.0, foot: 0.0 })
+    assert e.offset("a") == 50.0
+    let _ = e.back()
+    assert e.offset("a") == 300.0
+    e.open("task/2")
+    assert e.scroll(2, ui.key("a").bits).offset == 0.0
+}
+
+/// Whether all of field `i` is in sight.
+fn in_sight(w: ui.Scene<Tap>, i: u64) -> bool {
+    let at = w.slab.shown.laid[w.slab.v.fields[i].node.to_u64()]
+    at.y >= 0.0 && at.y + at.h <= w.slab.v.vh
+}
+
+fn focus(mut s: Rows, mut w: ui.Scene<Tap>, i: u64) {
+    let id = w.slab.v.fields[i].id
+    w.input_with(mut s, .Focus { id }, draw_form, |mut s, move m, move c| c)
+}
+
+test "a page scrolls to the field people type in" {
+    let s = Rows { env: env(.Android) }
+    let w = ui.Scene.open<Tap>(256, 400.0, 700.0)
+    let now: u64 = 0
+    settle_with(mut s, mut w, mut now, draw_form)
+    assert w.slab.v.fields.len() == 20 && s.env.scrolls[0].most > 200.0 && s.env.offset("a") == 0.0
+    let last: u64 = 0
+    for i in 0..20u64 { if in_sight(w, i) { last = i } }
+    assert last > 5 && last < 19
+    focus(mut s, mut w, last)
+    settle_with(mut s, mut w, mut now, draw_form)
+    assert w.focused() == w.slab.v.fields[last].id && in_sight(w, last)
+    // The keyboard comes.
+    w.input_with(mut s, .Resize { width: 400.0, height: 400.0 }, draw_form, |mut s, move m, move c| c)
+    settle_with(mut s, mut w, mut now, draw_form)
+    assert in_sight(w, last)
+    // The next field is below it, out of sight.
+    let next = s.env.step_to(w, false)
+    settle_with(mut s, mut w, mut now, draw_form)
+    assert next == .Some(w.slab.v.fields[last + 1].id) && in_sight(w, last + 1)
+    // The one before is in sight already, so the Tab key finds it by itself.
+    assert s.env.step_to(w, true) is .None
 }

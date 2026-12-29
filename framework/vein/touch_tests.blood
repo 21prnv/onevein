@@ -81,7 +81,7 @@ test "on Android a press that stops the glide is not a tap, and the next one is"
     let t = Touch {}
     let press = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 160, b: 160, t_ns: 5 * MS }
     let lift = ui.engine.HostEvent { kind: ui.engine.EV_UP, ..press }
-    assert t.read(scroll(.None, .Cancelled, 0.0, 0.0, 5 * MS), false).len() == 1
+    assert t.read(wheel(.None, .Cancelled, 0.0, 0.0, 5 * MS), false).len() == 1
     assert t.read(press, false)[0].kind == ui.engine.EV_MOVE
     assert t.read(lift, false)[0].kind == ui.engine.EV_MOVE
     let next = ui.engine.HostEvent { t_ns: 900 * MS, ..press }
@@ -104,8 +104,8 @@ test "a mouse is left alone" {
 
 test "scrolls that wait for a frame are joined, and keep their order" {
     let q = Queue {}
-    for _ in 0..3u64 { q.add(scroll(.Changed, .None, 0.0, -500.0, 1)) }
-    q.add(scroll(.Ended, .None, 0.0, 0.0, 2))
+    for _ in 0..3u64 { q.add(wheel(.Changed, .None, 0.0, -500.0, 1)) }
+    q.add(wheel(.Ended, .None, 0.0, 0.0, 2))
     let out = q.take()
     assert out.len() == 2 && out[0].b == -1500 && ui.engine.wheel_phase(out[1].mods) is .Ended
     assert !q.waiting()

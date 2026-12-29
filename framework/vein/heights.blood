@@ -1,0 +1,86 @@
+/// How tall the rows of a list are. A row counts with the height the app named until it was on the screen
+/// once. A list whose rows all have that height keeps nothing here.
+namespace vein
+
+struct Heights {
+    /// The list, as in `Scroll`.
+    id: u64
+    /// The height the app named.
+    row: f32
+    tree: ui.engine.Fenwick
+}
+
+fn grow(heights: Vec<i64>) -> ui.engine.Fenwick {
+    let n = heights.len()
+    ui.engine.Fenwick.from(n + n / 4 + 16, 0, heights)
+}
+
+/// Makes it fit a list that changed.
+fn Heights.fit(mut h: Heights, row: f32, count: u64) {
+    let guess = ui.engine.height_units(row)
+    let was = h.tree.len()
+    if h.row == row {
+        if was == count { return }
+        let room = was < count
+        while room && h.tree.len() < count { room = h.tree.push(guess) }
+        if room { return }
+    }
+    let old = ui.engine.height_units(h.row)
+    let all = Vec.filled<i64>(count, guess)
+    for i in 0..std.num.min(count, was) { if h.tree.height(i) != old { all[i] = h.tree.height(i) } }
+    h.tree = grow(all)
+    h.row = row
+}
+
+/// How far the top of row `i` is from the top of the list `id`.
+fn Env.row_top(e: Env, id: u64, row: f32, i: u64) -> f32 {
+    for h in e.heights {
+        if h.id != id { continue }
+        let n = std.num.min(i, h.tree.len())
+        return ui.engine.points(h.tree.top(n)) + (i - n).to_f32() * row
+    }
+    i.to_f32() * row
+}
+
+/// The row of the list `id` at `y`. That is the last one if the list ends before.
+fn Env.row_at(e: Env, id: u64, row: f32, count: u64, y: f32) -> u64 {
+    if count == 0 || y <= 0.0 { return 0 }
+    let from: u64 = 0
+    let left = y
+    for h in e.heights {
+        if h.id != id { continue }
+        let all = ui.engine.points(h.tree.total())
+        if y < all { return std.num.min(h.tree.seek(ui.engine.units(y)).row, count - 1) }
+        from = h.tree.len()
+        left = y - all
+    }
+    if row > 0.0 { std.num.min(from + (left / row).to_u64(), count - 1) } else { count - 1 }
+}
+
+/// The rows to draw of the list `id` when it is scrolled by `offset` and shows `view` points.
+fn Env.rows(e: Env, id: u64, row: f32, count: u64, offset: f32, view: f32) -> ui.ListAt {
+    let anchor = e.row_at(id, row, count, offset)
+    ui.ListAt {
+        first: if anchor > 2 { anchor - 2 } else { 0 }
+        end: std.num.min(e.row_at(id, row, count, offset + view) + 3, count)
+        anchor, count
+        top: e.row_top(id, row, anchor) - offset
+        sticky: .None
+    }
+}
+
+/// Remembers that the rows from `first` are `tall`. Returns whether that is new.
+fn Env.keep_heights(mut e: Env, id: u64, row: f32, count: u64, first: u64, tall: [f32]) -> bool {
+    let k = e.heights.len()
+    for i in 0..e.heights.len() { if e.heights[i].id == id { k = i } }
+    if k == e.heights.len() {
+        if !tall.any(|h| (h - row).abs() > 0.02) { return false }
+        e.heights.push(Heights { id, row, tree: grow(Vec.filled<i64>(count, ui.engine.height_units(row))) })
+    }
+    e.heights[k].fit(row, count)
+    let new = false
+    for i in 0..tall.len() {
+        if first + i < count && e.heights[k].tree.set(first + i, ui.engine.height_units(tall[i])) { new = true }
+    }
+    new
+}

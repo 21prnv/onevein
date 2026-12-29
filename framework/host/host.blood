@@ -29,6 +29,8 @@ pub struct Host {
     accent: u32 = 0
     /// For how many frames a field was asked to take the focus.
     tries: u32 = 0
+    /// What the Tab key goes to, once it is in sight.
+    next: ui.Id = ui.Id.none()
     touch: vein.Touch = vein.Touch {}
     queue: vein.Queue = vein.Queue {}
 }
@@ -95,9 +97,10 @@ impl ui.App<app.Msg> for Host {
 
 /// Takes a raw event from the platform and returns the ones to route now. Scrolls wait for the next
 /// frame, so a slow frame can not lose any. `held` means a control follows the finger.
-pub fn Host.read(mut h: Host, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
+pub fn Host.read(mut h: Host, w: ui.Scene<app.Msg>, ev: ui.engine.HostEvent, held: bool) -> Vec<ui.engine.HostEvent> {
     if ev.kind == ui.engine.EV_RESIZE { h.wide = ev.a.to_f32() / 16.0 }
     if h.swipe_back(ev) { return [] }
+    if ev.kind == ui.engine.EV_KEY && ev.a == ui.tokens.KEY_TAB.to_i32() && h.step(w, ui.engine.mac_mods(ev.mods).shift) { return [] }
     // A finger that lands on a moving list only holds it.
     if ev.kind == ui.engine.EV_DOWN && ev.mods & vein.FINGER != 0 && h.model.env.swinging() { h.touch.gliding = true }
     let only_scrolls = true
@@ -182,5 +185,7 @@ pub fn Host.busy(h: Host) -> bool { h.queue.waiting() || h.touch.gliding || h.mo
 /// Runs after every frame.
 pub fn Host.settle(mut h: Host, mut w: ui.Scene<app.Msg>) {
     h.focus(mut w)
+    h.model.env.measure(w)
+    h.model.env.reveal(w)
     h.watch_pictures(w)
 }

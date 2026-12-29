@@ -52,15 +52,24 @@ pub fn Host.entered(mut h: Host, mut w: ui.Scene<app.Msg>, was: Typing) -> bool 
     false
 }
 
-/// Runs after a frame. It gives the focus to the field that `Env.type_in` asked for.
+/// Somebody pressed the Tab key. Returns whether the next control was out of sight. It gets the focus then as
+/// soon as it is there, and otherwise the platform moves the focus.
+pub fn Host.step(mut h: Host, w: ui.Scene<app.Msg>, backwards: bool) -> bool {
+    let .Some(id) = h.model.env.step_to(w, backwards) else { return false }
+    h.next = id
+    true
+}
+
+/// Runs after a frame. It gives the focus to the field that `Env.type_in` asked for, or to what the Tab key
+/// went to.
 pub fn Host.focus(mut h: Host, mut w: ui.Scene<app.Msg>) {
-    if h.model.env.wanted.len == 0 { return }
-    let id = ui.Id.none()
-    for f in w.slab.v.fields { if f.top_inset == 1.0 { id = f.id } }
+    if h.model.env.wanted.len == 0 && h.next.is_none() { return }
+    let id = h.next
+    if h.model.env.wanted.len > 0 { for f in w.slab.v.fields { if f.top_inset == 1.0 { id = f.id } } }
     if !id.is_none() { w.input_with(mut h.model, .Focus { id }, app.draw, on) }
     h.tries += 1
     // A page that just opened may not be there yet, or not take the focus yet.
     let there = !id.is_none() && w.focused() == id
-    if there || (h.tries > 10 && !h.model.env.turning()) { h.model.env.wanted = ""; h.tries = 0 }
+    if there || (h.tries > 10 && !h.model.env.turning()) { h.model.env.wanted = ""; h.next = ui.Id.none(); h.tries = 0 }
     h.model.env.stir = true
 }

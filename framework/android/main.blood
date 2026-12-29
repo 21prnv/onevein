@@ -145,7 +145,7 @@ fn Live.handle(
 }
 
 fn Live.route(mut s: Live, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
-    for e in s.host.read(ev, false) {
+    for e in s.host.read(s.surface.inner.window, ev, false) {
         s.host.before(e, mut s.surface.inner.window)
         ui.android.route_with(mut s.surface.inner.window, mut s.host.model, e, app.draw, host.on)
         if e.kind == ui.engine.EV_SCROLL { s.at_end = !s.surface.inner.window.wants_frame() }

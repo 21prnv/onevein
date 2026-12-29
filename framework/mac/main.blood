@@ -70,7 +70,7 @@ fn wait_ms(w: ui.Scene<app.Msg>, busy: bool) -> u64 {
 
 /// Returns false when the window should close.
 fn route(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
-    for e in h.read(ev, w.is_dragging()) { if !send(mut h, mut w, mut sh, e) { return false } }
+    for e in h.read(w, ev, w.is_dragging()) { if !send(mut h, mut w, mut sh, e) { return false } }
     true
 }
 
