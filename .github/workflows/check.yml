@@ -1,0 +1,62 @@
+# Builds OneVein and its examples on Linux and Windows, and runs all tests there.
+name: check
+on:
+  push:
+    branches: [main, desktops]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD: 0.0.25
+  BLOOD_LINUX: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+  BLOOD_WINDOWS: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSLo blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
+          echo "$BLOOD_LINUX  blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf blood.tar.gz -C "$RUNNER_TEMP/blood" && rm blood.tar.gz
+          dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+          sudo apt-get update -q && sudo apt-get install -qy clang-19 lld-19
+          echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
+      - run: blood --version && clang-19 --version && nproc && ls /usr/bin/*lld* /usr/bin/wasm-ld* || true
+      - run: blood pkg fetch
+      - run: blood build onevein.main -o bin/onevein
+      - run: blood test cli
+      - run: ../../bin/onevein test
+        working-directory: examples/tasks
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSLo blood.zip "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-windows-x86_64.zip"
+          echo "$BLOOD_WINDOWS *blood.zip" | sha256sum -c
+          mkdir -p /d/blood && unzip -q blood.zip -d /d/blood && rm blood.zip
+          cygpath -w "$(dirname "$(find /d/blood -name blood.exe | head -1)")" >> "$GITHUB_PATH"
+          echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+      - run: find /d/blood -maxdepth 3 | head -20; blood --version; clang --version; nproc
+      - run: blood pkg fetch
+      - run: blood build onevein.main -o bin/onevein.exe
+      - run: blood test cli
+      - run: ../../bin/onevein test
+        working-directory: examples/tasks
