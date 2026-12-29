@@ -18,6 +18,7 @@ fn run() -> u8 needs { ui.WindowHost, System, std.sys.Clock, std.sys.Env, std.sy
         let workers = [fork { work(jobs, done) } for _ in 0..WORKERS]
         let platform = if std.os.windows() { vein.Platform.Windows } else { vein.Platform.Linux }
         let code = host.open_window(platform, NAME, first.view_of(), 0.0, { _ => () }, { sh, calls => d.turn(sh, calls, jobs, done) })
+        if code == 2 { std.sys.Stdio.eprintln("OneVein: no window could open. The app needs a screen, and a graphics driver that Blood can use.") }
         // Without this, the app would wait for requests that still run.
         System.quit(code.to_u32())
         for w in move workers { w.join_ok() }

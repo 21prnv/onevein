@@ -205,7 +205,8 @@ pub fn pages<Msg>(
     let deep = env.depth()
     if deep > 0 {
         v.key(.Escape, ui.Mods {}, send(.Back))
-        v.key(.Char('['), ui.Mods { cmd: true }, send(.Back))
+        if env.platform is .Mac { v.key(.Char('['), ui.Mods { cmd: true }, send(.Back)) }
+        if env.platform is .Linux | .Windows { v.key(.Left, ui.Mods { opt: true }, send(.Back)) }
     }
     let paper = env.colours().bg
     let clip = v.style(ui.Style { clip_children: true })

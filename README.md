@@ -1,6 +1,6 @@
 # OneVein
 
-Write one app in [Blood](https://github.com/anomalyco/blood) and run it on Mac, web, iPhone and Android.
+Write one app in [Blood](https://github.com/anomalyco/blood) and run it on Mac, Windows, Linux, web, iPhone and Android.
 
 Blood's official `ui` library draws the screens. OneVein adds what turns them into an app: a folder for
 each platform, and one command to create, run and build.
@@ -12,7 +12,8 @@ each platform, and one command to create, run and build.
 
 ## Set up
 
-You need a Mac and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25).
+You need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and a Mac, or a computer with
+[Linux or Windows](#linux-and-windows), which can't build for Mac and iPhone.
 
 ```sh
 git clone https://github.com/21prnv/onevein.git
@@ -24,9 +25,11 @@ export PATH="$PATH:$PWD/bin"
 
 | To build for | You also need |
 | --- | --- |
-| Mac, iPhone | Xcode |
+| Mac, iPhone | Xcode, on a Mac |
+| Linux | clang 19 and a few packages, on Linux |
+| Windows | LLVM and Microsoft's Build Tools, on Windows |
 | Android | Android Studio, with the NDK ticked in SDK Manager |
-| Web | The same NDK, for its WebAssembly linker |
+| Web | On a Mac the same NDK, for its WebAssembly linker. Elsewhere clang and lld |
 
 ## Use
 
@@ -34,12 +37,28 @@ export PATH="$PATH:$PWD/bin"
 onevein create my_app
 cd my_app
 onevein run            # or: run web, run ios, run android
-onevein build          # all four, or name one
+onevein build          # all that your computer can, or name one
 onevein test
 ```
 
-`run` builds the app and opens it. It uses a phone that is already on, or starts a simulator or
-emulator. `--device NAME` picks one. `onevein help` lists every option.
+`run` builds the app and opens it, on your own computer if you name no platform. For a phone it uses one that is
+already on, or starts a simulator or emulator. `--device NAME` picks one. `onevein help` lists every option.
+
+## Linux and Windows
+
+Blood builds for Linux only on Linux, and for Windows only on Windows. Without such a computer, GitHub builds your app
+there for free if its code is public: [check.yml](.github/workflows/check.yml) does that for the examples, and has
+every command it takes.
+
+**Linux** needs clang 19 or newer, some packages, and wgpu-native, which draws the app. If one of them is missing,
+`onevein build linux` tells you the commands to get it. The finished app is a folder in `build/linux`, with the program,
+one library, your assets, an icon and a `.desktop` file for the system's menu. It runs on X11 and Wayland.
+
+**Windows** needs [LLVM](https://releases.llvm.org) and Microsoft's
+[Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++". Build `onevein`
+itself with `-o bin/onevein.exe`. The finished app is a folder in `build/windows` with one `.exe` and your assets.
+
+Neither has an installer or a signature yet, so Windows warns people before they open an app they downloaded.
 
 ## Live changes
 
@@ -100,6 +119,7 @@ vein.pages(mut v, s.env, |e| Msg.Vein(e)) { mut v, move page =>
 | Android | Fade | The back gesture or button. On the first page it leaves the app. |
 | Web | Fade | The browser's back button. Each page has its own link. |
 | Mac | Slide in from the right | Escape or Command-[ |
+| Windows, Linux | Fade | Escape or Alt and the left arrow |
 
 `vein.header` draws a title and a back button. For tabs, call `env.tabs(["tasks", "settings"])` in
 `State.new` and put `vein.tabs` under the pages. Each tab keeps its own pages. `vein.icon` has twelve icons that look the same
@@ -121,7 +141,7 @@ when the user switches, and so do the status bar icons.
 ## Lists
 
 `vein.list` draws a list of any length and scrolls it the way each platform does. On the iPhone and Mac
-it hangs past its end and swings back. On Android and the web it stops. Only the rows on screen are drawn,
+it hangs past its end and swings back. Everywhere else it stops. Only the rows on screen are drawn,
 and each one is as tall as what is in it. `56.0` is how tall you expect a row to be, for the rows nobody saw yet.
 
 ```blood
@@ -238,7 +258,7 @@ s.env.buzz(.Done)                            // a short vibration: .Tap, .Done o
 ```
 
 `launch` returns false for any other kind of link, so an address from a server cannot do harm. A browser
-without a share menu copies the text instead, and says so. Vibration works on phones, on a Mac with a finger
+without a share menu copies the text instead, and says so. Windows and Linux copy it too. Vibration works on phones, on a Mac with a finger
 on its trackpad, and on the web only in some Android browsers.
 
 ## Photos from the camera and the library
@@ -262,7 +282,7 @@ photo until you call `s.env.discard(photo)`.
 
 - Every photo is an upright JPEG of at most 4096 pixels a side, without the place where it was taken.
 - If the user closes the camera or the library, nothing happens. If something is wrong, `s.env.trouble("me")` says it.
-- A Mac opens a window to pick a file for both. A browser opens the camera only on a phone.
+- A computer opens a window to pick a file for both. A browser opens the camera only on a phone.
 - An iPhone shows the user why you want the camera. The sentence is in `platforms/ios/Info.plist`.
 - The app never sees the rest of the library, so it needs no permission for it.
 
@@ -289,6 +309,7 @@ nothing was found within 30 seconds. It is always asked once, and an app can't f
   `Spot`, add another one with `ACCESS_FINE_LOCATION`.
 - **iPhone and Mac** show the user why you want to know. The sentence is in the `Info.plist` files in `platforms/`.
 - **The web** only allows it on `https` pages and on your own computer.
+- **Windows and Linux** can't do it yet, and `s.env.trouble("here")` says so.
 
 `examples/weather` has a button for the weather where you are.
 
@@ -315,6 +336,7 @@ the answer comes as an event for `"water"`. `s.env.trouble("water")` says it if 
   `RECEIVE_BOOT_COMPLETED` to plan them again after the phone restarts. A resting phone may show one some
   minutes late.
 - **The web** only shows them while the page is open, and phones' browsers mostly don't show them at all.
+- **Windows and Linux** can't do it yet, and `s.env.trouble("water")` says so.
 - Messages from a server (push) are not there yet.
 
 `examples/tasks` has a button that reminds you of a task.
@@ -325,8 +347,9 @@ the answer comes as an event for `"water"`. `s.env.trouble("water")` says it if 
 | --- | --- |
 | `cli/` | The `onevein` command, written in Blood. |
 | `framework/vein/` | What the framework gives your app. |
-| `framework/host/` | What the four platforms share: the running app and its input. |
+| `framework/host/` | What all platforms share: the running app, its input and its window. |
 | `framework/mac`, `web`, `ios`, `android` | The code that runs an app on each platform. |
+| `framework/desk/` | The same for Linux and Windows. |
 | `template/` | What `onevein create` copies. |
 | `examples/tasks/` | A task list with 10,000 rows, and a speed test in `bench/`. |
 | `examples/weather/` | The weather in any city and where you are, from a public server. |
@@ -336,7 +359,7 @@ the answer comes as an event for `"water"`. `s.env.trouble("water")` says it if 
 
 ## Results
 
-A new app builds for all four platforms in 19 seconds. Work for one frame while scrolling the 10,000 row
+A new app builds for Mac, iPhone, Android and the web in 19 seconds. Work for one frame while scrolling the 10,000 row
 list, where a 60 Hz screen allows 16.7 ms:
 
 | Platform | Typical | 95% of frames under | App size |
@@ -351,7 +374,8 @@ These times are from the first version, on 28 December 2026. Android then drew 6
 `bench` leaves out real text and the GPU. There a frame takes 39 microseconds, for 1,000 rows and for
 1 million. In the first version, which had no tabs, search or themes, it was 27.
 
-All of it ran on one Mac. No real phone was tested, and nothing was compared with Flutter.
+The phones, the web and the Mac app ran on one Mac, and Linux and Windows on GitHub's computers, which draw without
+a graphics card. No real phone was tested, and nothing was compared with Flutter.
 
 ## What is missing
 
@@ -362,7 +386,8 @@ All of it ran on one Mac. No real phone was tested, and nothing was compared wit
 - **Typing:** the words in a `vein.area` all look the same, with no bold or links. Android has no @ key in
   front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
-- **Windows and Linux:** no builds, and the command itself was only tried on a Mac.
+- **Windows and Linux:** no installers, camera, location, reminders or screen readers. In a `vein.area` people can only
+  type and delete at the end.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
 - **Notifications:** only those the app plans itself, not from a server. On the Mac they were built but not
