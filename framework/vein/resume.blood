@@ -15,7 +15,7 @@ struct Stay {
 }
 
 @derive(std.Json)
-struct Rolled { id: u64, offset: f32 }
+struct Rolled { id: u64, key: u64, tab: u64, deep: u64, offset: f32, aim: Option<Goal> = .None, ends: bool = false }
 
 @derive(std.Json)
 struct Answer { key: str, status: u32, why: str = "", body: str = "" }
@@ -31,9 +31,21 @@ fn Env.stay(e: Env) -> Stay {
     Stay {
         tab: e.tab
         tabs: [s.pages.clone() for s in e.stacks]
-        lists: [Rolled { id: s.id, offset: s.rest() } for s in e.scrolls]
+        lists: [e.rolled(s) for s in e.scrolls]
         answers: move answers
     }
+}
+
+/// The next version does not know how tall the rows are, so it gets the row at the top.
+fn Env.rolled(e: Env, s: Scroll) -> Rolled {
+    let offset = s.rest()
+    let aim = s.aim
+    for h in e.heights {
+        if h.id != s.id || h.tree.len() == 0 { continue }
+        let row = e.row_at(s.id, h.row, h.tree.len(), offset)
+        aim = .Some(Goal { row, within: offset - e.row_top(s.id, h.row, row) })
+    }
+    Rolled { id: s.id, key: s.key, tab: s.tab, deep: s.deep, offset, aim, ends: s.ends }
 }
 
 /// Where a list stays when nobody pulls it past an end. One that was never on the screen has no end yet.
@@ -42,7 +54,9 @@ fn Scroll.rest(s: Scroll) -> f32 { if s.most > 0.0 { s.offset.clamp(0.0, s.most)
 fn Env.at(move p: Stay) -> Env {
     let e = Env { tab: p.tab }
     for pages in p.tabs { if !pages.is_empty() { e.stacks.push(Stack { pages: pages.clone() }) } }
-    for l in p.lists { e.scrolls.push(Scroll { id: l.id, offset: l.offset }) }
+    for l in p.lists {
+        e.scrolls.push(Scroll { id: l.id, key: l.key, tab: l.tab, deep: l.deep, offset: l.offset, aim: l.aim, ends: l.ends })
+    }
     for a in p.answers {
         let load: Load = if a.why.is_empty() && a.status >= 200 && a.status < 300 { .Done } else { .Failed }
         e.requests.push(Request { key: a.key.clone(), n: 0, load, status: a.status, why: a.why.clone(), body: std.bytes.of_str(a.body) })

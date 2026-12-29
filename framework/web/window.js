@@ -429,11 +429,33 @@ function followEnter(app) {
     app.ui.step(performance.now(), KEY, 0, ENTER)
     draw()
     if (!finger || document.activeElement !== input || input.enterKeyHint === 'send') return
+    if (input.enterKeyHint === 'next' && goAway(app, false)) return
     const all = [...document.querySelectorAll('#access input')]
     const next = input.enterKeyHint === 'next' ? all[all.indexOf(input) + 1] : null
     if (next) next.focus()
     else input.blur()
   })
+}
+
+/// Scrolls the next control into sight and gives it the focus. Returns whether it was out of sight. The browser
+/// does not know of it then.
+function goAway(app, backwards) {
+  const before = document.activeElement
+  if (!app.call.tab_away(app.handle, backwards)) return false
+  // It takes some frames. They are drawn at once, so that the next letter goes to the new field.
+  for (let i = 0; i < 8 && document.activeElement === before; i++) {
+    app.ui.step(performance.now())
+    draw()
+  }
+  return true
+}
+
+function followTab(app) {
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || !goAway(app, e.shiftKey)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }, true)
 }
 
 /// Keeps the browser's history in step with the app's pages. Returns what to call after every step.
@@ -489,5 +511,6 @@ export async function openWindow(...args) {
     return out
   }
   followEnter(app)
+  followTab(app)
   return ui
 }

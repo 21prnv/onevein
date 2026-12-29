@@ -3,10 +3,20 @@ namespace vein
 /// How quickly a list swings back from past its end, as Apple's does.
 const SWING: f32 = 10.0
 
+/// A place in a list: `within` points below the top of row `row`.
+@derive(Copy, Eq, Show, std.Json)
+struct Goal { row: u64, within: f32 }
+
 /// Where one list is scrolled.
 @derive(Copy, Eq, Show)
 pub struct Scroll {
+    /// The list's place on the screen. It is 0 for a list that was never there.
     id: u64 = 0
+    /// The list's name.
+    key: u64 = 0
+    /// The page it is on.
+    tab: u64 = 0
+    deep: u64 = 0
     /// How far the content has moved up. Below 0 or over `most`, it hangs past its end.
     offset: f32 = 0.0
     /// The furthest the content can rest.
@@ -20,6 +30,10 @@ pub struct Scroll {
     speed: f32 = 0.0
     /// This glide already reached the end, so what is left of it does nothing.
     spent: bool = false
+    /// Where to go as soon as the list is on the screen.
+    aim: Option<Goal> = .None
+    /// Stays at the end until somebody scrolls.
+    ends: bool = false
 }
 
 /// What moves the content.
@@ -63,24 +77,20 @@ fn Scroll.swing(mut s: Scroll, t: f32) {
     if inside || (next.abs() < 0.3 && s.speed.abs() < 10.0) { s.offset = rest; s.back = false }
 }
 
-/// The rows to draw of a list with `count` rows, each `row` points tall, that is scrolled by `offset`
-/// and shows `view` points.
-pub fn rows(count: u64, row: f32, offset: f32, view: f32) -> ui.ListAt {
-    let anchor = std.num.min((offset / row).to_u64(), if count > 0 { count - 1 } else { 0 })
-    let last = (std.num.max(offset + view, 0.0) / row).to_u64() + 3
-    ui.ListAt {
-        first: if anchor > 2 { anchor - 2 } else { 0 }
-        end: std.num.min(last, count)
-        anchor, count
-        top: anchor.to_f32() * row - offset
-        sticky: .None
-    }
+/// Where the list is now, when its rows are `tall` points in all.
+fn Env.standing(e: Env, s: Scroll, row: f32, tall: f32) -> f32 {
+    let end = tall + s.foot - s.view
+    if s.ends { return std.num.max(end, 0.0) }
+    if s.aim is .Some(a) { return ui.engine.clamp(e.row_top(s.id, row, a.row) + a.within, end) }
+    // The rows may have become fewer since the last scroll.
+    if s.back || e.finger { s.offset } else { ui.engine.clamp(s.offset, end) }
 }
 
 /// A list that scrolls. Only the rows on screen are drawn, so it can have any number of them.
 ///
-/// `key` names the list for `Env.offset` and `Env.scroll_to`. Every row is `row` points tall, and
-/// `draw` draws row `i` as one container of that height.
+/// `key` names the list for `Env.offset` and `Env.scroll_to`. `draw` draws row `i` as one container, which is
+/// as tall as what is in it. `row` is how tall you expect a row to be: that is all the list knows of a row that
+/// was never on the screen.
 ///
 /// ```blood
 /// vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, i => task(s, i, mut v) }
@@ -89,29 +99,175 @@ pub fn list<Msg>(
     mut v: ui.View<Msg>, env: Env, key: str, count: u64, row: f32,
     send: |Event| -> Msg, draw: |mut ui.View<Msg>, u64| -> (),
 ) {
-    let id = ui.key(key).bits
-    let s = env.scroll(id)
-    let tall = count.to_f32() * row
-    // The rows may have become fewer since the last scroll.
-    let offset = if s.back || env.finger { s.offset } else { ui.engine.clamp(s.offset, tall + s.foot - s.view) }
-    let at = rows(count, row, offset, v.height())
+    let name = ui.key(key).bits
+    let id = v.scope_id().child(key).bits
+    let s = env.scroll(id, name)
+    let tall = env.row_top(id, row, count)
+    let offset = env.standing(s, row, tall)
+    let at = env.rows(id, row, count, offset, v.height())
     let floor = v.height() - 1.0
     v.col(key, ui.Box { h: .Fill }) { mut v =>
+        leave_note(mut v, name, row)
         v.list("rows", ui.Box { h: .Fill }, at) { mut v => for i in at.first..at.end { draw(mut v, i) } }
     }
     v.on_input(|move e| {
         match e.kind {
             .Wheel { dy, .. } => {
                 let view = e.rect.h
-                // A list that reaches the bottom of the screen can lift its last row clear of it.
-                let foot = if e.rect.y + view >= floor { env.bottom } else { 0.0 }
+                let foot = env.foot(e.rect, floor)
                 let most = std.num.max(tall + foot - view, 0.0)
                 // At its end, the list leaves the scroll to whatever it sits in.
                 let stuck = dy == 0.0 || (dy < 0.0 && offset <= 0.0) || (dy > 0.0 && offset >= most)
                 let hold = env.hold()
-                if hold == .Free && stuck { .Pass } else if hold == .Glide && (s.back || s.spent) { .Take } else { .Send(send(.Scroll { id, dy, view, most, foot })) }
+                if hold == .Free && stuck { .Pass } else if hold == .Glide && (s.back || s.spent) { .Take } else { .Send(send(.Scroll { id, key: name, dy, view, most, foot })) }
             }
             _ => .Pass
         }
     })
+}
+
+/// A page that scrolls when it is taller than its space. `key` and the rest work as in `list`.
+///
+/// ```blood
+/// vein.scroll(mut v, s.env, "about", |e| Msg.Vein(e)) { mut v => about(s, mut v) }
+/// ```
+pub fn scroll<Msg>(mut v: ui.View<Msg>, env: Env, key: str, send: |Event| -> Msg, draw: |mut ui.View<Msg>| -> ()) {
+    // It is a list with one row.
+    list(mut v, env, key, 1, 0.0, send) { mut v, _ => v.col("page", ui.Box {}) { mut v => draw(mut v) } }
+}
+
+/// A list that reaches the bottom of the screen, which is at `floor`, can lift its last row clear of it.
+fn Env.foot(e: Env, at: ui.Rect, floor: f32) -> f32 { if at.y + at.h >= floor { e.bottom } else { 0.0 } }
+
+/// How many bytes `leave_note` writes.
+const NOTE: u32 = 12
+
+/// Leaves the list's name and the height the app named in the text of its box, which nobody sees. After the
+/// frame, `Env.measure` finds them there.
+fn leave_note<Msg>(mut v: ui.View<Msg>, name: u64, row: f32) {
+    let node = v.decl.id.len() - 1
+    v.decl.text_at[node] = v.decl.bytes.len().to_u32()
+    for i in 0..8u64 { v.decl.bytes.push((name >> (8 * i) & 0xff).to_u8()) }
+    for i in 0..4u32 { v.decl.bytes.push((row.to_bits() >> (8 * i) & 0xff).to_u8()) }
+    v.decl.text_len[node] = NOTE
+}
+
+fn read_note(bytes: [u8]) -> (u64, f32) {
+    let name: u64 = 0
+    let row: u32 = 0
+    for i in 0..8u64 { name = name | (bytes[i].to_u64() << (8 * i)) }
+    for i in 0..4u32 { row = row | (bytes[8 + i.to_u64()].to_u32() << (8 * i)) }
+    (name, std.f32.from_bits(row))
+}
+
+/// Learns from a finished frame how tall the rows on the screen are, and where every list ends.
+pub fn Env.measure<Msg>(mut e: Env, w: ui.Scene<Msg>) {
+    let n = std.num.min(w.slab.v.decl.id.len(), w.slab.shown.laid.len())
+    let floor = w.slab.v.vh - 1.0
+    for i in 1..n {
+        let .List { at } = w.slab.v.decl.kind[i] else { continue }
+        if w.slab.v.decl.text_len[i - 1] != NOTE { continue }
+        let box = w.slab.shown.laid[i - 1]
+        if !(box.h >= 1.0) { continue }
+        let from = w.slab.v.decl.text_at[i - 1].to_u64()
+        let (name, row) = read_note(w.slab.v.decl.bytes.view_of()[from..from + NOTE.to_u64()])
+        let rows = w.slab.v.decl.lists[at.to_u64()]
+        let tall: Vec<f32> = []
+        let k = i + 1
+        while k < w.slab.v.decl.end[i].to_u64() && k < n {
+            tall.push(w.slab.shown.laid[k].h)
+            k = w.slab.v.decl.end[k].to_u64()
+        }
+        e.learn(w.slab.v.decl.id[i - 1].bits, name, row, rows, tall.view_of(), box.h, e.foot(box, floor))
+    }
+}
+
+/// The list `id` drew the rows `at`, which are `tall`, and shows `view` points.
+fn Env.learn(mut e: Env, id: u64, name: u64, row: f32, at: ui.ListAt, tall: [f32], view: f32, foot: f32) {
+    let i = e.slot(id, name)
+    let s = e.scrolls[i]
+    let old = s.offset
+    // What is at the top stays there, whatever the rows above it turn out to be.
+    let top = std.num.min(if s.aim is .Some(a) { a.row } else { e.row_at(id, row, at.count, s.offset) }, at.count)
+    let within = if s.aim is .Some(a) { a.within } else { s.offset - e.row_top(id, row, top) }
+    let new = e.keep_heights(id, row, at.count, at.first, tall)
+    if new || s.aim is .Some(_) { s.offset = e.row_top(id, row, top) + within }
+    s.aim = .None
+    s.view = view
+    s.foot = foot
+    s.most = std.num.max(e.row_top(id, row, at.count) + foot - view, 0.0)
+    if s.ends { s.offset = s.most } else if !s.back && !e.finger { s.offset = ui.engine.clamp(s.offset, s.most) }
+    e.scrolls[i] = s
+    if new || s.offset != old { e.stir = true }
+}
+
+/// What `Env.reveal` looked at last: the field with the focus, how much is in it, and how tall the app is.
+@derive(Copy, Eq, Show)
+struct Sight { id: u64 = 0, size: u64 = 0, tall: f32 = 0.0 }
+
+/// How much stays free around a field.
+const AROUND: f32 = 12.0
+
+/// Scrolls the field with the focus into sight when it gets the focus, when somebody types in it, and when the
+/// keyboard takes its place.
+pub fn Env.reveal<Msg>(mut e: Env, w: ui.Scene<Msg>) {
+    let id = w.focused()
+    let node = w.slab.shown.laid.len()
+    let now = Sight {}
+    for f in w.slab.v.fields {
+        if id.is_none() || f.id != id { continue }
+        node = f.node.to_u64()
+        now = Sight { id: id.bits, size: f.value_len.to_u64(), tall: w.slab.v.vh }
+    }
+    if now == e.sight { return }
+    e.sight = now
+    if node < std.num.min(w.slab.shown.laid.len(), w.slab.v.decl.id.len()) { e.show(w, node) }
+}
+
+/// The box of the list that `node` is in, if it is in one.
+fn list_of<Msg>(w: ui.Scene<Msg>, node: u64) -> Option<u64> {
+    let up = node
+    loop {
+        let above = w.slab.v.decl.parent[up].to_u64()
+        if above >= up { return .None }
+        up = above
+        if up > 0 && w.slab.v.decl.kind[up] is .List { at: _ } && w.slab.v.decl.text_len[up - 1] == NOTE { return .Some(up - 1) }
+    }
+}
+
+/// Scrolls the list around `node` until all of it is in sight.
+fn Env.show<Msg>(mut e: Env, w: ui.Scene<Msg>, node: u64) {
+    let .Some(around) = list_of(w, node) else { return }
+    let (at, list) = (w.slab.shown.laid[node], w.slab.shown.laid[around])
+    for i in 0..e.scrolls.len() {
+        if e.scrolls[i].id != w.slab.v.decl.id[around].bits { continue }
+        let above = at.y - AROUND - list.y
+        let below = at.y + at.h + AROUND - (list.y + list.h - e.scrolls[i].foot)
+        let dy = if above < 0.0 { above } else if below > 0.0 { std.num.min(below, above) } else { 0.0 }
+        let offset = ui.engine.clamp(e.scrolls[i].offset + dy, e.scrolls[i].most)
+        if offset == e.scrolls[i].offset { continue }
+        e.scrolls[i].offset = offset
+        e.scrolls[i].ends = false
+        e.stir = true
+    }
+}
+
+/// The Tab key goes from one control to the next, but only knows the ones in sight. This scrolls the next one
+/// in if it is not, and returns what should get the focus then.
+pub fn Env.step_to<Msg>(mut e: Env, w: ui.Scene<Msg>, backwards: bool) -> Option<ui.Id> {
+    let n = std.num.min(w.slab.shown.laid.len(), w.slab.v.decl.id.len())
+    let now = n
+    for i in 0..n { if w.slab.v.decl.id[i] == w.focused() { now = i } }
+    if now == n || w.focused().is_none() { return .None }
+    for k in 1..n {
+        let i = if backwards { (now + n - k) % n } else { (now + k) % n }
+        let field = w.slab.v.fields.any(|f| f.node.to_u64() == i)
+        if !field && !(w.slab.v.decl.msg[i] is .Some(_)) { continue }
+        let .Some(around) = list_of(w, i) else { return .None }
+        let (at, list) = (w.slab.shown.laid[i], w.slab.shown.laid[around])
+        if at.y < list.y + list.h - 1.0 && at.y + at.h > list.y + 1.0 { return .None }
+        e.show(w, i)
+        return .Some(w.slab.v.decl.id[i])
+    }
+    .None
 }

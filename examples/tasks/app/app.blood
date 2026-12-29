@@ -149,11 +149,13 @@ fn new(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
     vein.header(mut v, s.env, page, "New task", |e| Msg.Vein(e))
     let body = v.style(ui.Style { pad: ui.Insets.all(20.0) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.col("body", ui.Box { gap: 14.0, style: body }) { mut v =>
-        let write = vein.Field { label: "New task", hint: "What needs to be done?" }
-        vein.field(mut v, s.env, "draft", s.draft, write, |move text| Msg.Write(move text), .Some(.Add))
-        vein.button(mut v, s.env, "add", "Add", .Main, .Add)
-        v.text("kept", "It is still there after you close the app.", muted)
+    vein.scroll(mut v, s.env, "new", |e| Msg.Vein(e)) { mut v =>
+        v.col("body", ui.Box { gap: 14.0, style: body }) { mut v =>
+            let write = vein.Field { label: "New task", hint: "What needs to be done?" }
+            vein.field(mut v, s.env, "draft", s.draft, write, |move text| Msg.Write(move text), .Some(.Add))
+            vein.button(mut v, s.env, "add", "Add", .Main, .Add)
+            v.text_box("kept", "It is still there after you close the app.", .Fill, .Hug, muted)
+        }
     }
 }
 
@@ -188,13 +190,15 @@ fn settings(s: State, page: vein.Page, t: ui.Theme, mut v: ui.View<Msg>) {
     vein.header(mut v, s.env, page, "Settings", |e| Msg.Vein(e))
     let body = v.style(ui.Style { pad: ui.Insets.all(20.0) })
     let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.col("body", ui.Box { gap: 16.0, style: body }) { mut v =>
-        v.row("look", ui.Box { align: .Center }) { mut v =>
-            v.text("label", "Colours", ui.StyleId.none())
-            v.space()
-            ui.kit.segments_of(mut v, "choice", s.env.look, 230.0, s.env.theme(), |l| Msg.Vein(.Look(l)))
+    vein.scroll(mut v, s.env, "settings", |e| Msg.Vein(e)) { mut v =>
+        v.col("body", ui.Box { gap: 16.0, style: body }) { mut v =>
+            v.row("look", ui.Box { align: .Center }) { mut v =>
+                v.text("label", "Colours", ui.StyleId.none())
+                v.space()
+                ui.kit.segments_of(mut v, "choice", s.env.look, 230.0, s.env.theme(), |l| Msg.Vein(.Look(l)))
+            }
+            v.text("about", "${s.done.len()} tasks, drawn by OneVein.", muted)
         }
-        v.text("about", "${s.done.len()} tasks, drawn by OneVein.", muted)
     }
 }
 

@@ -135,7 +135,8 @@ fn degrees(t: f64) -> str { "${std.f64.round(t).to_i64()}°" }
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.env.colours()
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: s.env.bottom + 20.0, left: 20.0 } })
+    let pad = v.style(ui.Style { pad: ui.Insets { top: s.env.top + 16.0, right: 20.0, bottom: 0.0, left: 20.0 } })
+    let last = v.style(ui.Style { pad: ui.Insets { top: 0.0, right: 0.0, bottom: 20.0, left: 0.0 } })
     v.col("root", ui.Box { h: .Fill, align: .Center, style: root }) { mut v =>
         v.col("page", ui.Box { h: .Fill, gap: 16.0, max_w: 520.0, style: pad }) { mut v =>
             let city = vein.Field { label: "City", hint: "Search for a city", enter: .Search }
@@ -150,8 +151,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 v.on_click(.Here)
                 v.describe(0, "Weather where I am")
             }
-            message(s, t, mut v)
-            if s.place is .Some(place) && s.weather is .Some(w) { weather(place, w, t, mut v) }
+            vein.scroll(mut v, s.env, "weather", |e| Msg.Vein(e)) { mut v =>
+                v.col("body", ui.Box { gap: 16.0, style: last }) { mut v =>
+                    message(s, t, mut v)
+                    if s.place is .Some(place) && s.weather is .Some(w) { weather(place, w, t, mut v) }
+                }
+            }
         }
     }
 }

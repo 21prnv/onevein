@@ -80,7 +80,7 @@ pub fn event(
 }
 
 fn Live.route(mut s: Live, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
-    for e in s.host.read(ev, s.surface.window.is_dragging()) {
+    for e in s.host.read(s.surface.window, ev, s.surface.window.is_dragging()) {
         s.host.before(e, mut s.surface.window)
         ui.ios.route_with(mut s.surface.window, mut s.host.model, e, app.draw, host.on)
         s.host.after(e, s.surface.window.wants_frame())

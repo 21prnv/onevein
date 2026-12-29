@@ -111,6 +111,14 @@ pub fn page_visit(handle: u64, back: u32, path: [u8]) -> bool {
     true
 }
 
+/// Whether the Tab key goes to something that has to scroll into sight first. See `Host.step`.
+@export("tab_away")
+pub fn tab_away(handle: u64, backwards: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.host.step(s.surface.win, backwards)
+}
+
 /// What the field `id` is for, as `vein.code`. It is 0 if there is no such field.
 @export("field_code")
 pub fn field_code(handle: u64, id: u64) -> u32 {

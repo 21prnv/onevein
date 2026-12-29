@@ -121,7 +121,8 @@ when the user switches, and so do the status bar icons.
 ## Lists
 
 `vein.list` draws a list of any length and scrolls it the way each platform does. On the iPhone and Mac
-it hangs past its end and swings back. On Android and the web it stops. Only the rows on screen are drawn.
+it hangs past its end and swings back. On Android and the web it stops. Only the rows on screen are drawn,
+and each one is as tall as what is in it. `56.0` is how tall you expect a row to be, for the rows nobody saw yet.
 
 ```blood
 vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, i =>
@@ -129,7 +130,17 @@ vein.list(mut v, s.env, "tasks", s.tasks.len(), 56.0, |e| Msg.Vein(e)) { mut v, 
 }
 ```
 
-`s.env.offset("tasks")` tells how far it is scrolled, and `s.env.scroll_to("tasks", 0.0)` moves it.
+`vein.scroll` does the same for a page that may be taller than the screen:
+
+```blood
+vein.scroll(mut v, s.env, "about", |e| Msg.Vein(e)) { mut v => about(s, mut v) }
+```
+
+- `s.env.scroll_to("tasks", 0.0)` goes to the top and `s.env.scroll_to_row("tasks", 40)` to a row.
+- `s.env.scroll_to_end("chat")` goes to the end, and stays there when rows come in, until somebody scrolls.
+- `s.env.at_end("chat")` tells whether the end is in sight, and `s.env.offset("tasks")` how far it is scrolled.
+- A new page starts at its top, and the page below keeps its place.
+- A field that gets the focus scrolls into sight, also when the keyboard would cover it.
 
 ## Typing
 
@@ -331,7 +342,7 @@ nothing was compared with Flutter.
 
 - **Stores:** builds are for testing. iPhone builds run only in the simulator, and Android builds are
   signed with Android Studio's test key.
-- **Lists:** every row has the same height.
+- **Lists:** they only scroll up and down, and have no scroll bar.
 - **Web:** finger scrolling was tried with simulated touches, not on a real phone.
 - **Typing:** a field has one line. Android has no @ key in front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.

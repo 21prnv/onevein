@@ -60,6 +60,7 @@ pub fn Env.depth(e: Env) -> u64 { if e.tab < e.stacks.len() { e.stacks[e.tab].pa
 pub fn Env.open(mut e: Env, path: str) {
     let i = e.here()
     let still = e.still
+    e.leave(e.stacks[i].pages.len())
     e.stacks[i].pages.push(path.clone())
     e.stacks[i].gone = .None
     e.stacks[i].held = false
@@ -72,6 +73,7 @@ pub fn Env.open(mut e: Env, path: str) {
 pub fn Env.replace(mut e: Env, path: str) {
     let i = e.here()
     let last = e.stacks[i].pages.len() - 1
+    e.leave(last)
     e.stacks[i].pages[last] = path.clone()
     e.turns += 1
 }
