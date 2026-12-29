@@ -10,7 +10,7 @@ const HEIGHT: f32 = 760.0
 /// returns messages for the app.
 pub fn open_window(
     platform: vein.Platform, name: str, first: [u8], top: f32, place: |ui.Window| -> (), turn: |ui.Window, [u8]| -> Vec<u8>,
-) -> u8 needs { ui.WindowHost } {
+) -> u8 needs { ui.WindowHost, ui.engine.HostTextProbe } {
     let h = start(platform, first)
     h.model.env.top = top
     let sh = ui.Window.open(WIDTH, HEIGHT, name, h.model.env.theme(), .Standard { start_hidden: true })
@@ -35,6 +35,7 @@ pub fn open_window(
             let _ = sh.set_theme(h.model.env.theme())
         }
         let kind = w.step_host_with(h.model, mut sh, app.draw)
+        if !(kind is .Idle) { h.draw_pencil(mut w, sh) }
         let active = w.wants_frame() || h.busy()
         if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
             let _ = sh.present(mut w, kind, active)
@@ -62,14 +63,16 @@ fn wait_ms(w: ui.Scene<app.Msg>, busy: bool) -> u64 {
 }
 
 /// Returns false when the window should close.
-fn Host.route(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+fn Host.route(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, ui.engine.HostTextProbe } {
     for e in h.read(w, ev, w.is_dragging()) { if !h.send(mut w, mut sh, e) { return false } }
     true
 }
 
-fn Host.send(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+fn Host.send(mut h: Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, ui.engine.HostTextProbe } {
+    if h.jot(mut w, sh, ev) { return true }
     let to = h.before(ev, mut w)
     let alive = ui.engine.route_event_step_with(mut sh, to, mut w, mut h.model, app.draw, on)
     h.after(ev, w.wants_frame())
+    h.point(mut w, sh, ev)
     alive
 }
