@@ -1,0 +1,52 @@
+/// Breaks text into lines, for platforms that can only say how wide a piece of text is.
+namespace vein
+
+/// One line: the bytes from `from` to `to`, without the spaces the line ends in.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    from: u64
+    to: u64
+    /// Where the next line starts, if there is one.
+    next: Option<u64>
+}
+
+/// A line may stick out this many points, so rounding does not break a text that just fits.
+const SLACK: f32 = 0.05
+
+/// The line of `text` that starts at `from` and is no wider than `width`. `measure` tells how wide a piece of
+/// text is. A layout may not reserve memory, so there is no list of all lines.
+pub fn line_at(text: [u8], from: u64, width: f32, measure: |[u8]| -> f32) -> Line {
+    let breaks = ui.SoftBreaks.new()
+    let to = from
+    let i = from
+    while i < text.len() {
+        if text[i] == '\n' { return Line { from, to, next: .Some(i + 1) } }
+        let word = i
+        while word < text.len() && text[word] == ' ' { word += 1 }
+        if word == text.len() || text[word] == '\n' { i = word; continue }
+        let end = next_character(text, word)
+        while end < text.len() && text[end] != ' ' && text[end] != '\n' && !breaks.at(text, 0, end, text.len()) {
+            end = next_character(text, end)
+        }
+        // A single character always has its place, or this would never end.
+        let alone = to == from && next_character(text, word) == end
+        if alone || measure(text[from..end]) <= width + SLACK {
+            to = end
+            i = end
+            continue
+        }
+        if to > from { return Line { from, to, next: .Some(word) } }
+        // One word that is wider than a line breaks where it has to.
+        let cut = next_character(text, word)
+        while cut < end && measure(text[from..next_character(text, cut)]) <= width + SLACK { cut = next_character(text, cut) }
+        return Line { from, to: cut, next: .Some(cut) }
+    }
+    Line { from, to, next: .None }
+}
+
+/// Where the character after the one at `i` starts.
+pub fn next_character(text: [u8], i: u64) -> u64 {
+    let at = i + 1
+    while at < text.len() && !ui.utf8_is_lead(text[at]) { at += 1 }
+    at
+}

@@ -332,8 +332,7 @@ nothing was compared with Flutter.
 - **Stores:** builds are for testing. iPhone builds run only in the simulator, and Android builds are
   signed with Android Studio's test key.
 - **Lists:** every row has the same height.
-- **Web:** text width is estimated, not measured, so give big text a full-width box, as the starter app
-  does. Finger scrolling was tried with simulated touches, not on a real phone.
+- **Web:** finger scrolling was tried with simulated touches, not on a real phone.
 - **Typing:** a field has one line. Android has no @ key in front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
 - **Windows and Linux:** no builds, and the command itself was only tried on a Mac.

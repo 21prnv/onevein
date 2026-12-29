@@ -1,0 +1,44 @@
+namespace vein
+
+/// Breaks `text` where every character is one point wide.
+fn broken(text: str, width: f32) -> str {
+    let out = ""
+    let bytes = std.bytes.of_str(text)
+    let at = Option<u64>.Some { value: 0 }
+    while at is .Some(from) {
+        let l = line_at(bytes, from, width, { t => {
+            let n: f32 = 0.0
+            for b in t { if ui.utf8_is_lead(b) { n += 1.0 } }
+            n
+        } })
+        out.push("[${std.text.from_utf8_slice(bytes[l.from..l.to]) catch { _ => "?" }}]")
+        at = l.next
+    }
+    out
+}
+
+test "lines break between words" {
+    assert broken("one two three", 20.0) == "[one two three]"
+    assert broken("one two three", 13.0) == "[one two three]"
+    assert broken("one two three", 12.0) == "[one two][three]"
+    assert broken("one two three", 7.0) == "[one two][three]"
+    assert broken("one  two   three ", 5.0) == "[one][two][three]"
+    assert broken("", 5.0) == "[]"
+}
+
+test "lines break where the text says so" {
+    assert broken("one\ntwo", 20.0) == "[one][two]"
+    assert broken("one \n\ntwo\n", 20.0) == "[one][][two][]"
+}
+
+test "a long word breaks inside" {
+    assert broken("abcdefgh", 3.0) == "[abc][def][gh]"
+    assert broken("go abcdefgh now", 4.0) == "[go][abcd][efgh][now]"
+    // Never in the middle of a character, and always at least one on a line.
+    assert broken("ééé", 2.0) == "[éé][é]"
+    assert broken("ab", 0.0) == "[a][b]"
+}
+
+test "a link breaks after a slash" {
+    assert broken("https://example.com/one", 20.0) == "[https://example.com][/one]"
+}

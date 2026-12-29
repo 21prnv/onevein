@@ -3,7 +3,7 @@ namespace web
 
 struct State {
     host: host.Host
-    surface: ui.web.Surface<app.Msg>
+    surface: Surface<app.Msg>
     /// What the app asks the browser to do.
     calls: Vec<u8> = []
 }
@@ -14,7 +14,7 @@ pub fn open_surface(width: f32, height: f32, reduced: bool, first: [u8]) -> u64 
     h.model.env.still = reduced
     std.hot.box_new<State>(State {
         host: move h
-        surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
+        surface: Surface.open<app.Msg>(host.Ruler.open(), width, height, reduced)
     })
 }
 
@@ -47,11 +47,12 @@ pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) 
 @export("step_surface")
 pub fn step_surface(
     handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],
-) -> u32 {
+) -> u32 needs { Page } {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     s.surface.shell.core.theme = s.host.model.env.theme()
     let held = s.surface.win.is_dragging()
+    let ruler = s.surface.ruler
     // The page asks for the next frame of an animation with an empty event.
     let kind = if kind == 0 { ui.engine.EV_TICK } else { kind }
     let events = s.host.touch.read(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, held)
@@ -61,7 +62,7 @@ pub fn step_surface(
     for i in 0..events.len() {
         let ev = events[i]
         s.host.before(ev, mut s.surface.win)
-        let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, app.draw, host.on)
+        let h = s.surface.step_with(mut s.host.model, ev.t_ns, ev.kind, ev.mods, ev.a, ev.b, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } }, host.on)
         s.host.after(ev, s.surface.win.slab.ran.len() > 0)
         if i == last {
             s.host.settle(mut s.surface.win)
@@ -138,10 +139,11 @@ pub fn field_hint(handle: u64, id: u64, mut out: [u8]) -> u32 {
 @export("edit_surface")
 pub fn edit_surface(
     handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8],
-) -> bool {
+) -> bool needs { Page } {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.edit_with(mut s.host.model, id, time_ns, basis, command, anchor, caret, data, app.draw, host.on)
+    let ruler = s.surface.ruler
+    s.surface.edit_with(mut s.host.model, id, time_ns, basis, command, anchor, caret, data, { a, mut v => { app.draw(a, mut v); ruler.learn(v.decl, { text, size, face => Page.width(text, size, face) }) } }, host.on)
 }
 
 // Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
