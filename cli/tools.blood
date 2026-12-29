@@ -9,8 +9,13 @@ fn about(e: std.sys.IoError) -> Stop { Stop { message: "${e.path}: ${e.kind.mess
 /// OneVein's own folder, which holds `bin`, `framework` and `template`.
 fn home() -> str needs { std.sys.Fs, std.sys.Process } fails { Stop } {
     let me = std.sys.Fs.resolve(std.sys.Process.self_path()?)? catch { e => fail about(e) }
-    let bin = std.path.parent(me) catch { _ => "." }
-    std.path.parent(bin) catch { _ => "." }
+    parent(parent(me))
+}
+
+/// The folder that `path` is in. Windows writes `\` between names and also takes `/`, which is what all paths here have.
+fn parent(path: str) -> str {
+    let up = std.path.parent_in(std.path.host_flavor(), path) catch { _ => "." }
+    if std.os.windows() { up.replace("\\", "/") } else { up }
 }
 
 /// The platform of the computer this runs on.
