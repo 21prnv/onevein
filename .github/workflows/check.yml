@@ -84,6 +84,7 @@ jobs:
           for app in tasks weather photos; do
             (cd examples/$app && ../../bin/onevein build windows && ../../bin/onevein test) & all="$all $!"
           done
+          (cp -r examples/tasks "$RUNNER_TEMP/phone" && cd "$RUNNER_TEMP/phone" && "$OLDPWD/bin/onevein" build web && "$OLDPWD/bin/onevein" build android) & all="$all $!"
           for one in $all; do wait $one; done
       - run: .github/windows.ps1
         shell: pwsh

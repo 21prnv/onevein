@@ -52,7 +52,8 @@ every command it takes.
 
 **Linux** needs clang 19 or newer, some packages, and wgpu-native, which draws the app. If one of them is missing,
 `onevein build linux` tells you the commands to get it. The finished app is a folder in `build/linux`, with the program,
-one library, your assets, an icon and a `.desktop` file for the system's menu. It runs on X11 and Wayland.
+one library, your assets, an icon and a `.desktop` file for the system's menu. It was tried on X11. Blood also
+supports Wayland, but there we did not try it.
 
 **Windows** needs [LLVM](https://releases.llvm.org) and Microsoft's
 [Build Tools](https://visualstudio.microsoft.com/downloads/) with "Desktop development with C++". Build `onevein`
