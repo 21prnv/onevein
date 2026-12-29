@@ -24,6 +24,8 @@ function See($app, $ms = 1500) {
   $script:w = $script:p.MainWindowHandle; [void][Win]::SetForegroundWindow($script:w); Nap $ms
 }
 function Click($x, $y, $ms = 600) { $o = Origin; [void][Win]::SetCursorPos($o.X + $x, $o.Y + $y); Nap 80; [Win]::mouse_event(2, 0, 0, 0, 0); Nap 40; [Win]::mouse_event(4, 0, 0, 0, 0); Nap $ms }
+# This screen is lower than the window wants to be.
+function High { $b = New-Object Win+Box; [void][Win]::GetClientRect($script:w, [ref]$b); $b.B }
 function Roll($n) { for ($i = 0; $i -lt $n; $i++) { [Win]::mouse_event(0x800, 0, 0, -120, 0); Nap 20 } }
 function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Nap 500 }
 function Shot($name, [switch]$all) {
@@ -51,7 +53,7 @@ Keys "{UP}{HOME}New +{DOWN}"; Shot tasks-marked; Keys "^c{END}{ENTER}^v"; Shot t
 $o = Origin; [void][Win]::SetCursorPos($o.X + 45, $o.Y + 172); Nap 80; [Win]::mouse_event(2, 0, 0, 0, 0); Nap 80
 foreach ($at in @(60, 180), @(80, 189)) { [void][Win]::SetCursorPos($o.X + $at[0], $o.Y + $at[1]); Nap 80 }; [Win]::mouse_event(4, 0, 0, 0, 0); Nap 500; Shot tasks-dragged
 Keys "{BACKSPACE}"; Shot tasks-cut; Keys "^z"; Shot tasks-undone
-Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 735 1000
+Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 ((High) - 25) 1000
 Set-ItemProperty $look AppsUseLightTheme 0 -Type DWord
 Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue; Start-Process notepad; Nap 1500; Stop-Process -Name notepad -Force
 [void][Win]::SetForegroundWindow($w); Nap 1000; Shot tasks-dark
