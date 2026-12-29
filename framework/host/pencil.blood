@@ -329,7 +329,10 @@ fn Host.jot(mut h: Host, mut w: ui.Scene<app.Msg>, sh: ui.Window, ev: ui.engine.
             // A text that is longer than its field scrolls first, and then the page around it.
             if h.x < at.x || h.x > at.x + at.w || h.y < at.y || h.y > at.y + at.h { return false }
             h.pencil.moved = false
-            if h.pencil.roll(-ev.b.to_f32() / 16.0, at.h) { ui.FieldAction.Handled } else { ui.FieldAction.Pass }
+            if h.pencil.roll(-ev.b.to_f32() / 16.0, at.h) {
+                h.model.env.pen.scroll = h.pencil.scroll
+                ui.FieldAction.Handled
+            } else { ui.FieldAction.Pass }
         }
         _ => return false
     }
@@ -370,9 +373,10 @@ fn Host.draw_pencil(mut h: Host, mut w: ui.Scene<app.Msg>, sh: ui.Window) needs 
     if is_old(w) { return }
     let .Some((m, at)) = h.sharpen(w, sh) else { return }
     let .Some(a) = area(w) else { return }
-    if h.pencil.roll(0.0, at.h) { w.invalidate() }
-    let around = w.slab.shown.presented[a.node]
+    let _ = h.pencil.roll(0.0, at.h)
     // The text itself moves in the next frame, if it does.
+    if h.model.env.pen.scroll != h.pencil.scroll { w.invalidate() }
+    let around = w.slab.shown.presented[a.node]
     let (left, top) = (at.x - around.x, at.y - around.y - h.model.env.pen.scroll)
     let tall = h.pencil.tall
     let node = a.node.to_u32()
