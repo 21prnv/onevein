@@ -1,0 +1,402 @@
+/// Typing in a `vein.area` on Linux and Windows. They have no text box that could lie over the field, so this keeps the
+/// caret, what is marked and what can be undone.
+namespace host
+
+/// Letters typed one soon after the other are undone together.
+const SOON_NS: u64 = 750_000_000
+/// So many steps can be undone, and so many bytes of older texts are kept.
+const STEPS: u64 = 200
+const KEPT: u64 = 4_000_000
+/// Taller and wider than any text.
+const FAR: f32 = 1_000_000.0
+
+/// One line as it shows. After `hi` comes a line break, or the space where the text did not fit any more.
+@derive(Copy, Eq, Show)
+struct Line { lo: u64, hi: u64 }
+
+/// An older text, with what was marked in it.
+struct Past { text: str, at: ui.FieldSelection }
+
+@derive(Copy, Eq)
+enum Edit { Other, Typing, Erasing }
+
+struct Pencil {
+    /// The field, or 0 while nobody types in one with several lines.
+    id: u64 = 0
+    text: str = ""
+    /// What is marked. The caret is at the end of it that moves.
+    at: ui.FieldSelection = ui.FieldSelection {}
+    lines: Vec<Line> = []
+    /// How wide the lines may be, and how tall each one is.
+    wide: f32 = 0.0
+    tall: f32 = 0.0
+    /// How much of the text is above the field.
+    scroll: f32 = 0.0
+    /// The caret moved, so it has to come in sight.
+    moved: bool = true
+    /// Where in a line Up and Down go.
+    goal: Option<f32> = .None
+    undo: Vec<Past> = []
+    redo: Vec<Past> = []
+    last: Edit = .Other
+    last_ns: u64 = 0
+    mouse: Mouse = Mouse {}
+}
+
+/// What the mouse does in the text. The second click marks a word, and the third one all up to the line breaks.
+@derive(Copy)
+struct Mouse { down: bool = false, clicks: u32 = 0, ns: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, from: ui.FieldSelection = ui.FieldSelection {} }
+
+/// Measures text in one font.
+@derive(Copy)
+struct Meter { t: ui.engine.HostText, font: ui.Font }
+
+/// How wide `text` is on one line.
+fn Meter.wide(m: Meter, text: str) -> f32 needs { ui.engine.HostTextProbe } { m.t.wrap_with(m.font, text, 0, text.len.to_u32(), FAR).w }
+
+/// Breaks `text` into the lines that Blood draws, and returns them with the height of one.
+fn Meter.lines(m: Meter, text: str, wide: f32) -> (Vec<Line>, f32) needs { ui.engine.HostTextProbe } {
+    let tall = std.num.max(m.t.wrap_with(m.font, "", 0, 0, FAR).h, 1.0)
+    let runs = [ui.engine.text_run(ui.Rect.new(0.0, 0.0, wide, FAR), ui.Rect.new(0.0, 0.0, FAR, FAR), 0, text.len.to_u32(), m.font.effective_pt(), m.font.face, 0, 0, 0, 0, 255)]
+    let drawn: Vec<ui.engine.TextRun> = []
+    let _ = ui.engine.expand_single_line_runs_with(m.t, runs, text, [], FAR, 1_000_000, mut drawn)
+    let lines: Vec<Line> = []
+    for r in drawn {
+        let i = (std.simd.f32x4.to_array(r.rect)[1] / tall + 0.5).to_u64()
+        let (lo, hi) = (r.byte_off.to_u64(), r.byte_off.to_u64() + r.byte_len.to_u64())
+        // A very long line comes in pieces.
+        if i < lines.len() { lines[lines.len() - 1].hi = hi; continue }
+        // Nothing is drawn for a line without letters.
+        while lines.len() < i { let lo = after(text, lines); lines.push(Line { lo, hi: lo }) }
+        lines.push(Line { lo, hi })
+    }
+    while lines.is_empty() || breaks(text, lines[lines.len() - 1].hi) { let lo = after(text, lines); lines.push(Line { lo, hi: lo }) }
+    for i in 0..lines.len() {
+        let lo = lines[i].lo
+        if i + 1 == lines.len() { lines[i].hi = text.len; continue }
+        let next = lines[i + 1].lo
+        if next > lo && text.byte(next - 1) == '\n' { lines[i].hi = next - 1; continue }
+        // The caret can not be after the last letter of a word that goes on in the next line, because that is also
+        // where the next line starts.
+        if lines[i].hi >= next { lines[i].hi = std.num.max(lo, ui.edit_step(text, 0, text.len, next, false, .Grapheme)) }
+    }
+    (lines, tall)
+}
+
+/// Whether only spaces come between `at` and a line break.
+fn breaks(text: str, at: u64) -> bool {
+    let i = at
+    while i < text.len && text.byte(i) == ' ' { i += 1 }
+    i < text.len && text.byte(i) == '\n'
+}
+
+/// Where the line after `lines` starts.
+fn after(text: str, lines: Vec<Line>) -> u64 {
+    if lines.is_empty() { return 0 }
+    let i = lines[lines.len() - 1].hi
+    while i < text.len && text.byte(i) == ' ' { i += 1 }
+    std.num.min(i + 1, text.len)
+}
+
+/// Finds the lines again after the text or the room for it changed.
+fn Pencil.lay(mut p: Pencil, m: Meter, wide: f32) needs { ui.engine.HostTextProbe } {
+    if !p.lines.is_empty() && p.wide == wide { return }
+    let (lines, tall) = m.lines(p.text, wide)
+    p.lines = move lines
+    p.tall = tall
+    p.wide = wide
+}
+
+/// The line that has the caret when it is at `at`.
+fn Pencil.line(p: Pencil, at: u64) -> u64 {
+    let (lo, hi) = (0u64, p.lines.len())
+    while lo + 1 < hi { let mid = (lo + hi) / 2; if p.lines[mid].lo <= at { lo = mid } else { hi = mid } }
+    lo
+}
+
+/// How far to the right the caret is when it is at `at`. Spaces at the end of a full line have no room.
+fn Pencil.x(p: Pencil, m: Meter, at: u64) -> f32 needs { ui.engine.HostTextProbe } {
+    std.num.min(m.wide(p.text[p.lines[p.line(at)].lo..at]), p.wide)
+}
+
+/// The place between two letters of line `i` that is closest to `x`.
+fn Pencil.near(p: Pencil, m: Meter, i: u64, x: f32) -> u64 needs { ui.engine.HostTextProbe } {
+    let line = p.lines[i]
+    let (lo, hi) = (line.lo, line.hi)
+    while lo < hi {
+        let mid = ui.edit_snap(p.text, 0, p.text.len, (lo + hi) / 2)
+        if mid <= lo { mid = ui.edit_step(p.text, 0, p.text.len, lo, true, .Grapheme) }
+        if mid >= hi { break }
+        if m.wide(p.text[line.lo..mid]) <= x { lo = mid } else { hi = mid }
+    }
+    if hi > lo && m.wide(p.text[line.lo..hi]) - x < x - m.wide(p.text[line.lo..lo]) { hi } else { lo }
+}
+
+/// The place in the text at a point of the field.
+fn Pencil.spot(p: Pencil, m: Meter, x: f32, y: f32) -> u64 needs { ui.engine.HostTextProbe } {
+    p.near(m, std.num.min((std.num.max(y + p.scroll, 0.0) / p.tall).to_u64(), p.lines.len() - 1), x)
+}
+
+/// Marks the text from `anchor` to `caret`.
+fn Pencil.mark(mut p: Pencil, anchor: u64, caret: u64) {
+    p.at = ui.FieldSelection { anchor, caret }
+    p.goal = .None
+    p.last = .Other
+    p.moved = true
+}
+
+/// The app has another text now than what was typed.
+fn Pencil.take(mut p: Pencil, text: str) {
+    p.text = text.clone()
+    p.lines = []
+    p.undo = []
+    p.redo = []
+    let (anchor, caret) = (ui.edit_snap(p.text, 0, p.text.len, p.at.anchor), ui.edit_snap(p.text, 0, p.text.len, p.at.caret))
+    p.mark(anchor, caret)
+}
+
+/// Puts `text` in the place of what is between `lo` and `hi`.
+fn Pencil.change(mut p: Pencil, lo: u64, hi: u64, text: str, edit: Edit, ns: u64) -> ui.FieldAction {
+    if lo == hi && text.is_empty() { return .Handled }
+    let goes_on = edit != .Other && p.last == edit && p.at.empty() && ns >= p.last_ns && ns - p.last_ns < SOON_NS
+    if !goes_on { remember(mut p.undo, Past { text: p.text.clone(), at: p.at }) }
+    p.redo = []
+    p.text = "${p.text[0..lo]}$text${p.text[hi..p.text.len]}"
+    p.lines = []
+    p.mark(lo + text.len, lo + text.len)
+    p.last = edit
+    p.last_ns = ns
+    .Changed
+}
+
+fn remember(mut all: Vec<Past>, move one: Past) {
+    let size = one.text.len
+    all.push(move one)
+    while all.len() > STEPS || (all.len() > 1 && all.len() * size > KEPT) { let _ = all.remove(0) catch { _ => return } }
+}
+
+/// Puts `text` where the caret is, instead of what is marked.
+fn Pencil.write(mut p: Pencil, text: str, edit: Edit, ns: u64) -> ui.FieldAction { p.change(p.at.start(), p.at.end(), text, edit, ns) }
+
+/// Goes one step back, or one forward again.
+fn Pencil.step(mut p: Pencil, back: bool) -> ui.FieldAction {
+    let past = if back { p.undo.pop() catch { _ => return .Handled } } else { p.redo.pop() catch { _ => return .Handled } }
+    let now = Past { text: p.text.clone(), at: p.at }
+    if back { remember(mut p.redo, move now) } else { remember(mut p.undo, move now) }
+    p.text = past.text.clone()
+    p.lines = []
+    p.mark(past.at.anchor, past.at.caret)
+    .Changed
+}
+
+/// Does what a key is for. `page` is how many lines the field shows.
+fn Pencil.key(mut p: Pencil, m: Meter, key: ui.KeyIn, mods: ui.Mods, page: u64, ns: u64) -> ui.FieldAction needs { ui.engine.HostTextProbe } {
+    let (at, plain) = (p.at, !mods.cmd && !mods.ctrl && !mods.opt)
+    let last = p.lines.len() - 1
+    let to: u64 = match key {
+        .Enter => return if plain { p.write("\n", .Other, ns) } else { .Pass }
+        .Space => return if plain { p.write(" ", .Typing, ns) } else { .Pass }
+        .Up | .Down | .PageUp | .PageDown => {
+            if !plain { return .Pass }
+            let (i, x) = (p.line(at.caret), p.goal ?? p.x(m, at.caret))
+            let by = if key is .PageUp | .PageDown { std.num.max(page, 1) } else { 1 }
+            let to = if key is .Up | .PageUp { if i < by { 0 } else { p.near(m, i - by, x) } }
+                else if i + by > last { p.text.len } else { p.near(m, i + by, x) }
+            p.mark(if mods.shift { at.anchor } else { to }, to)
+            p.goal = .Some(x)
+            return .Handled
+        }
+        .Home => if mods.cmd { 0 } else { p.lines[p.line(at.caret)].lo }
+        .End => if mods.cmd { p.text.len } else { p.lines[p.line(at.caret)].hi }
+        _ => match ui.edit_key_on(key, mods, false) {
+            .Pass => return .Pass
+            .SelectAll => { p.mark(0, p.text.len); p.moved = false; return .Handled }
+            .Copy => return .Copy
+            .Cut => return .Cut
+            .Paste => return .Paste
+            .Undo => return p.step(true)
+            .Redo => return p.step(false)
+            .Delete { unit, right } => {
+                if !at.empty() { return p.write("", .Other, ns) }
+                let to = ui.edit_step(p.text, 0, p.text.len, at.caret, right, unit)
+                return p.change(std.num.min(to, at.caret), std.num.max(to, at.caret), "", if unit is .Grapheme { .Erasing } else { .Other }, ns)
+            }
+            .Move { unit, right, .. } => {
+                if !at.empty() && !mods.shift && unit is .Grapheme { if right { at.end() } else { at.start() } }
+                else { ui.edit_step(p.text, 0, p.text.len, at.caret, right, unit) }
+            }
+        }
+    }
+    p.mark(if mods.shift { at.anchor } else { to }, to)
+    .Handled
+}
+
+/// The mouse button went down at a point of the field.
+fn Pencil.press(mut p: Pencil, m: Meter, x: f32, y: f32, extend: bool, ns: u64) needs { ui.engine.HostTextProbe } {
+    let was = p.mouse
+    let again = !extend && was.clicks > 0 && ns - was.ns < 450_000_000 && (x - was.x).abs() < 4.0 && (y - was.y).abs() < 4.0
+    let at = p.spot(m, x, y)
+    let clicks = if again { was.clicks % 3 + 1 } else { 1 }
+    let from = match clicks {
+        2 => p.word(at)
+        3 => p.passage(at)
+        _ => ui.FieldSelection { anchor: if extend { p.at.anchor } else { at }, caret: at }
+    }
+    p.mark(from.anchor, from.caret)
+    p.mouse = Mouse { down: true, clicks, ns, x, y, from }
+}
+
+/// The mouse moved to a point of the field with its button down.
+fn Pencil.drag(mut p: Pencil, m: Meter, x: f32, y: f32) needs { ui.engine.HostTextProbe } {
+    let (at, from) = (p.spot(m, x, y), p.mouse.from)
+    let piece = match p.mouse.clicks {
+        2 => p.word(at)
+        3 => p.passage(at)
+        _ => { p.mark(from.anchor, at); return }
+    }
+    if at < from.start() { p.mark(from.end(), piece.start()) } else { p.mark(from.start(), std.num.max(piece.end(), from.end())) }
+}
+
+fn Pencil.word(p: Pencil, at: u64) -> ui.FieldSelection {
+    let line = p.lines[p.line(at)]
+    let (lo, hi) = ui.edit_run(p.text, line.lo, line.hi - line.lo, at - line.lo)
+    ui.FieldSelection { anchor: line.lo + lo, caret: line.lo + hi }
+}
+
+/// All between two line breaks.
+fn Pencil.passage(p: Pencil, at: u64) -> ui.FieldSelection {
+    let (lo, hi) = (at, at)
+    while lo > 0 && p.text.byte(lo - 1) != '\n' { lo -= 1 }
+    while hi < p.text.len && p.text.byte(hi) != '\n' { hi += 1 }
+    ui.FieldSelection { anchor: lo, caret: hi }
+}
+
+/// Scrolls the text in a field that has room for `high` points of it. Returns whether it moved.
+fn Pencil.roll(mut p: Pencil, by: f32, high: f32) -> bool {
+    let was = p.scroll
+    let y = p.line(p.at.caret).to_f32() * p.tall
+    let to = was + by
+    if p.moved { to = std.num.max(std.num.min(to, y), y + p.tall - high) }
+    p.moved = false
+    p.scroll = ui.engine.clamp(to, std.num.max(p.lines.len().to_f32() * p.tall - high, 0.0))
+    p.scroll != was
+}
+
+/// Text from somewhere else, without what does not show: the breaks of Windows, tabs and other signs.
+fn cleaned(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len {
+        let c = std.text.decode_char(text, at)
+        at += c.len
+        if c.c == '\r' { if at >= text.len || text.byte(at) != '\n' { out.push("\n") } }
+        else if c.c == '\t' { out.push("    ") }
+        else if c.c == '\n' || c.c == 0x2028 || c.c == 0x2029 { out.push("\n") }
+        else if c.c >= 32 && (c.c < 127 || c.c >= 160) { out.push_char(c.c) }
+    }
+    out
+}
+
+/// Where the text of the field is on the screen, how to measure it, and whether the pencil is ready for it.
+fn Host.sharpen(mut h: Host, w: ui.Scene<app.Msg>, sh: ui.Window) -> Option<(Meter, ui.Rect)> needs { ui.WindowHost, ui.engine.HostTextProbe } {
+    if !(h.model.env.platform is .Linux | .Windows) { return .None }
+    let .Some(a) = area(w) else { if h.pencil.id != 0 { h.pencil = Pencil {} }; return .None }
+    if h.pencil.id != a.id.bits {
+        h.pencil = Pencil { id: a.id.bits, text: a.value.clone(), at: ui.FieldSelection { anchor: a.value.len, caret: a.value.len } }
+    } else if !is_old(w) && h.pencil.text != a.value { h.pencil.take(a.value) }
+    let m = Meter { t: sh.host_text(), font: w.slab.v.decl.font[a.node] }
+    let (at, _) = a.place(w)
+    h.pencil.lay(m, at.w)
+    .Some((m, at))
+}
+
+/// Takes what somebody does in the field with several lines in focus. Returns whether nobody else should.
+fn Host.jot(mut h: Host, mut w: ui.Scene<app.Msg>, sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, ui.engine.HostTextProbe } {
+    if h.pencil.id == 0 || h.pencil.id != w.focused().bits { return false }
+    let mods = ui.engine.mac_mods(ev.mods)
+    let key = ui.engine.mac_key(ev.a)
+    if ev.kind == ui.engine.EV_KEY && key is .Enter && !mods.shift && enter_sends(w) { return false }
+    let .Some((m, at)) = h.sharpen(w, sh) else { return false }
+    let host = sh.host_handle()
+    let does = match ev.kind {
+        ui.engine.EV_TEXT => {
+            if mods.cmd || mods.ctrl || ev.b < 32 || ev.b == 127 || ev.b > 0x10ffff || (ev.b >= 0xd800 && ev.b <= 0xdfff) { return false }
+            h.pencil.write(std.text.from_scalar(ev.b.to_u32()), .Typing, ev.t_ns)
+        }
+        ui.engine.EV_COMMIT => h.pencil.write(cleaned(ui.field_ime_text(host, ev)), .Typing, ev.t_ns)
+        ui.engine.EV_KEY => h.pencil.key(m, key, mods, (at.h / h.pencil.tall).to_u64(), ev.t_ns)
+        ui.engine.EV_SCROLL => {
+            // A text that is longer than its field scrolls first, and then the page around it.
+            if h.x < at.x || h.x > at.x + at.w || h.y < at.y || h.y > at.y + at.h { return false }
+            h.pencil.moved = false
+            if h.pencil.roll(-ev.b.to_f32() / 16.0, at.h) {
+                h.model.env.pen.scroll = h.pencil.scroll
+                ui.FieldAction.Handled
+            } else { ui.FieldAction.Pass }
+        }
+        _ => return false
+    }
+    match does {
+        .Pass => return false
+        .Copy | .Cut => {
+            let marked = h.pencil.text[h.pencil.at.start()..h.pencil.at.end()].clone()
+            if !marked.is_empty() && ui.engine.host_clipboard_write(host, marked) && does is .Cut {
+                let _ = h.pencil.write("", .Other, ev.t_ns)
+                h.fill(mut w, h.pencil.text.clone(), app.draw)
+            }
+        }
+        .Paste => if ui.engine.host_clipboard_read(host) is .Some(text) && h.pencil.write(cleaned(text), .Other, ev.t_ns) is .Changed { h.fill(mut w, h.pencil.text.clone(), app.draw) }
+        .Changed => h.fill(mut w, h.pencil.text.clone(), app.draw)
+        .Handled => ()
+    }
+    w.invalidate()
+    true
+}
+
+/// Lets the mouse place the caret and mark text. It runs after Blood gave the field the focus.
+fn Host.point(mut h: Host, mut w: ui.Scene<app.Msg>, sh: ui.Window, ev: ui.engine.HostEvent) needs { ui.WindowHost, ui.engine.HostTextProbe } {
+    if ev.kind == ui.engine.EV_UP || ev.kind == ui.engine.EV_BLUR { h.pencil.mouse.down = false }
+    if ev.kind != ui.engine.EV_DOWN && !(ev.kind == ui.engine.EV_MOVE && h.pencil.mouse.down) { return }
+    let .Some((m, at)) = h.sharpen(w, sh) else { return }
+    let (x, y) = (h.x - at.x, h.y - at.y)
+    if ev.kind == ui.engine.EV_MOVE { h.pencil.drag(m, x, y) } else {
+        let .Some(a) = area(w) else { return }
+        let around = w.slab.shown.presented[a.node]
+        if !(ui.engine.button_from_mods(ev.mods) is .Left) || h.x < around.x || h.x > around.x + around.w || h.y < around.y || h.y > around.y + around.h { return }
+        h.pencil.press(m, x, y, ui.engine.mac_mods(ev.mods).shift, ev.t_ns)
+    }
+    w.invalidate()
+}
+
+/// Draws the caret and what is marked. It runs between the layout of a frame and its drawing.
+fn Host.draw_pencil(mut h: Host, mut w: ui.Scene<app.Msg>, sh: ui.Window) needs { ui.WindowHost, ui.engine.HostTextProbe } {
+    if is_old(w) { return }
+    let .Some((m, at)) = h.sharpen(w, sh) else { return }
+    let .Some(a) = area(w) else { return }
+    let _ = h.pencil.roll(0.0, at.h)
+    // The text itself moves in the next frame, if it does.
+    if h.model.env.pen.scroll != h.pencil.scroll { w.invalidate() }
+    let around = w.slab.shown.presented[a.node]
+    let (left, top) = (at.x - around.x, at.y - around.y - h.model.env.pen.scroll)
+    let tall = h.pencil.tall
+    let node = a.node.to_u32()
+    w.slab.shown.field_paints.clear()
+    let marked = h.pencil.at
+    let (first, last) = (h.pencil.line(marked.start()), h.pencil.line(marked.end()))
+    if !marked.empty() { for i in first..last + 1 {
+        let y = top + i.to_f32() * tall
+        if y > around.h || y + tall < 0.0 { continue }
+        let from = if i == first { h.pencil.x(m, marked.start()) } else { 0.0 }
+        // A little more shows that the line break is marked too.
+        let to = if i == last { h.pencil.x(m, marked.end()) } else { std.num.min(m.wide(h.pencil.text[h.pencil.lines[i].lo..h.pencil.lines[i].hi]) + 4.0, at.w) }
+        w.slab.shown.field_paints.push(ui.engine.PaintAt { node, mark: ui.PaintRect { at: ui.Rect.new(left + from, y, to - from, tall), fill: MARKED } })
+    } }
+    let y = h.pencil.line(marked.caret).to_f32() * tall
+    let caret = ui.Rect.new(left + h.pencil.x(m, marked.caret), top + y, 1.5, tall)
+    w.slab.shown.field_paints.push(ui.engine.PaintAt { node, mark: ui.PaintRect { at: caret, fill: MARKED }, caret_ink: true })
+    let line = y - h.pencil.scroll
+    h.model.env.pen = vein.Pen { id: h.pencil.id, top: line, bottom: line + tall, scroll: h.pencil.scroll }
+}
+
+/// The colour of marked text, which is what Blood's own fields have.
+const MARKED: ui.Color = ui.Color.srgb(88, 132, 255, 0.32)

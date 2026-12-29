@@ -387,8 +387,8 @@ a graphics card. No real phone was tested, and nothing was compared with Flutter
 - **Typing:** the words in a `vein.area` all look the same, with no bold or links. Android has no @ key in
   front for `Email`.
 - **Screen readers:** rows have no name of their own on the web, and are plain text on the iPhone.
-- **Windows and Linux:** no installers, camera, location, reminders or screen readers. In a `vein.area` people can only
-  type and delete at the end.
+- **Windows and Linux:** no installers, camera, location, reminders or screen readers. In a `vein.area`, a word in
+  Chinese or Japanese only shows once it is finished.
 - **Pictures:** Android has room for 16 MB of them at a time, which is nearly three full screens at two
   pixels per point.
 - **Notifications:** only those the app plans itself, not from a server. On the Mac they were built but not

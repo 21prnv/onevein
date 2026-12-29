@@ -3,12 +3,12 @@ namespace desk
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, System, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
+        ui.WindowHost, ui.engine.HostTextProbe.Live, System, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
         std.tasks.PoolTasks,
     } { run() }
 }
 
-fn run() -> u8 needs { ui.WindowHost, System, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+fn run() -> u8 needs { ui.WindowHost, ui.engine.HostTextProbe, System, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let d = Device.open()
     let first = d.take()
     // A short line, so that work nobody wants any more never starts.

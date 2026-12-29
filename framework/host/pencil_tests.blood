@@ -1,0 +1,140 @@
+namespace host
+
+/// Every byte is 10 points wide.
+priv layer Tens: ui.engine.HostTextProbe {
+    fn measure(_handle: u64, text: [u8], _size_pt: f32, _face: u32) -> f32 { text.len().to_f32() * 10.0 }
+    fn metrics(_handle: u64, _size_pt: f32, _face: u8) -> Option<ui.FontMetrics> { .None }
+}
+
+const METER: Meter = Meter { t: ui.engine.HostText { handle: 1 }, font: ui.Font.sized(13.0, ui.FACE_REGULAR) }
+
+fn holding(text: str) -> Pencil needs { ui.engine.HostTextProbe } {
+    let p = Pencil { id: 1, text: text.clone() }
+    p.mark(text.len, text.len)
+    p.lay(METER, 100.0)
+    p
+}
+
+fn press(mut p: Pencil, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) -> ui.FieldAction needs { ui.engine.HostTextProbe } {
+    let does = p.key(METER, key, mods, 3, 0)
+    p.lay(METER, 100.0)
+    does
+}
+
+fn shown(p: Pencil) -> str { std.text.join([p.text[l.lo..l.hi].clone() for l in p.lines], "|") }
+
+test "lines break as they are drawn" {
+    provide { Tens } {
+        assert shown(holding("")) == ""
+        assert shown(holding("one two three")) == "one two|three"
+        assert shown(holding("one\n\n\ntwo\n")) == "one|||two|"
+        assert shown(holding("\n\n")) == "||"
+        assert holding("a\nb\n").lines.len() == 3
+        // A word that is too long for a line goes on in the next one.
+        assert holding("abcdefghijklmno").lines[1].lo == 10
+    }
+}
+
+test "the caret goes up and down in its column" {
+    provide { Tens } {
+        let p = holding("12345678\n12\n12345678")
+        let _ = press(mut p, .Up)
+        assert p.at.caret == 11
+        let _ = press(mut p, .Up)
+        assert p.at.caret == 8
+        let _ = press(mut p, .Up)
+        assert p.at.caret == 0
+        let _ = press(mut p, .Down)
+        assert p.at.caret == 11
+        let _ = press(mut p, .End, ui.Mods { cmd: true })
+        assert p.at.caret == 20
+        let _ = press(mut p, .Home)
+        assert p.at.caret == 12
+    }
+}
+
+test "typing goes where the caret is, and Undo takes it back" {
+    provide { Tens } {
+        let p = holding("one three")
+        for _ in 0..5 { let _ = press(mut p, .Left) }
+        assert p.write("two ", .Typing, 1) is .Changed
+        assert p.text == "one two three" && p.at.caret == 8
+        p.lay(METER, 100.0)
+        assert press(mut p, .Enter) is .Changed
+        assert p.text == "one two \nthree"
+        assert press(mut p, .Char('z'), ui.Mods { cmd: true }) is .Changed
+        assert p.text == "one two three" && p.at.caret == 8
+        assert press(mut p, .Char('z'), ui.Mods { cmd: true }) is .Changed
+        assert p.text == "one three" && p.at.caret == 4
+        assert press(mut p, .Char('y'), ui.Mods { cmd: true }) is .Changed
+        assert p.text == "one two three"
+    }
+}
+
+test "letters typed in one go are undone together" {
+    provide { Tens } {
+        let p = holding("")
+        let ns: u64 = 0
+        for c in ["a", "b", "c"] { ns += 100_000_000; let _ = p.write(c, .Typing, ns) }
+        ns += 2_000_000_000
+        let _ = p.write("d", .Typing, ns)
+        let _ = p.step(true)
+        assert p.text == "abc"
+        let _ = p.step(true)
+        assert p.text == ""
+    }
+}
+
+test "marked text is replaced, and a word is deleted at once" {
+    provide { Tens } {
+        let p = holding("one two")
+        let _ = press(mut p, .Left, ui.Mods { shift: true, cmd: true })
+        assert p.at.start() == 4 && p.at.end() == 7
+        let _ = p.write("2", .Typing, 0)
+        assert p.text == "one 2"
+        p.lay(METER, 100.0)
+        let _ = press(mut p, .Backspace, ui.Mods { cmd: true })
+        assert p.text == "one "
+        let _ = press(mut p, .Char('a'), ui.Mods { cmd: true })
+        let _ = press(mut p, .Delete)
+        assert p.text == "" && p.lines.len() == 1
+        assert press(mut p, .Backspace) is .Handled
+    }
+}
+
+test "the mouse places the caret, and marks words and lines" {
+    provide { Tens } {
+        let p = holding("one two\nthree four")
+        p.press(METER, 26.0, 5.0, false, 1_000_000_000)
+        assert p.at.caret == 3 && p.at.empty()
+        p.drag(METER, 31.0, 20.0)
+        assert p.at.anchor == 3 && p.at.caret == 11
+        p.press(METER, 12.0, 20.0, false, 5_000_000_000)
+        p.press(METER, 12.0, 20.0, false, 5_200_000_000)
+        assert p.at.start() == 8 && p.at.end() == 13
+        p.press(METER, 12.0, 20.0, false, 5_400_000_000)
+        assert p.at.start() == 8 && p.at.end() == 18
+        // Below the text is its last line, and above it the first one.
+        p.press(METER, 500.0, 900.0, false, 9_000_000_000)
+        assert p.at.caret == 18
+        p.press(METER, 0.0, -50.0, true, 11_000_000_000)
+        assert p.at.anchor == 18 && p.at.caret == 0
+    }
+}
+
+test "a long text scrolls to the caret" {
+    provide { Tens } {
+        let p = holding("1\n2\n3\n4\n5\n6")
+        assert p.roll(0.0, p.tall * 3.0) && p.scroll == p.tall * 3.0
+        assert !p.roll(0.0, p.tall * 3.0)
+        let _ = press(mut p, .Home, ui.Mods { cmd: true })
+        assert p.roll(0.0, p.tall * 3.0) && p.scroll == 0.0
+        // The wheel can leave the caret behind.
+        assert p.roll(p.tall, p.tall * 3.0) && p.scroll == p.tall
+        assert p.roll(999.0, p.tall * 3.0) && p.scroll == p.tall * 3.0
+    }
+}
+
+test "pasted text only has breaks that show" {
+    assert cleaned("a\r\nb\rc\td\u{1}é") == "a\nb\nc    dé"
+}

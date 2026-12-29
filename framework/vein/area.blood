@@ -24,6 +24,8 @@ pub struct Pen {
     /// Where the line with the caret starts and ends in the text.
     top: f32 = 0.0
     bottom: f32 = 0.0
+    /// How much of the text is above the field. A text box knows that by itself.
+    scroll: f32 = 0.0
 }
 
 /// Goes in front of a text that takes the place of all that was in the field. Nobody can type it.
@@ -70,7 +72,7 @@ pub fn area<Msg>(
     // The text box knows best how tall its text is.
     let h: ui.Sizing = if pen.tall > 0.0 { .Fixed(pen.tall + room) } else { .Hug }
     let hint = if a.hint.len > 0 { a.hint } else { a.label }
-    v.platform_field_with_hint(key, a.label, hint, value, ui.FieldSelection {}, 0, true, ui.FieldSpec { h, style: look })
+    v.platform_field_with_hint(key, a.label, hint, value, ui.FieldSelection {}, 0, true, ui.FieldSpec { h, style: look, scroll_y: pen.scroll })
     if v.fields.len() == 0 { return }
     let node = v.fields[v.fields.len() - 1].node.to_u64()
     v.decl.min_h[node] = line * std.num.max(a.lines, 1).to_f32() + room

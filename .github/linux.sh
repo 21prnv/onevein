@@ -27,6 +27,9 @@ click 382 34 1; type "Buy oat milk"; shot tasks-new; key Return; sleep 1; shot t
 click 200 84; type "oat"; shot tasks-find
 key ctrl+a BackSpace; xdotool mousemove --window "$w" 200 500 click --repeat 15 --delay 20 5; sleep 1; shot tasks-scrolled
 click 200 300 1; click 200 200; type "Line one"; key Return; type "Line two"; shot tasks-note
+key Up Home; type "New "; key shift+Down; shot tasks-marked; key ctrl+c End Return ctrl+v; shot tasks-pasted
+xdotool mousemove --window "$w" 45 172 mousedown 1 sleep 0.1 mousemove --window "$w" 60 180 mousemove --window "$w" 80 189 sleep 0.2 mouseup 1; sleep 0.5; shot tasks-dragged
+key BackSpace; shot tasks-cut; key ctrl+z; shot tasks-undone; xdotool mousemove --window "$w" 200 600
 click 200 270; shot tasks-remind; key Escape; sleep 0.6; shot tasks-escape; click 315 735 1
 echo 1 > "$RUNNER_TEMP/dark"; xdotool windowminimize "$w" sleep 0.5 windowactivate "$w"; sleep 1.2; shot tasks-dark
 quit tasks

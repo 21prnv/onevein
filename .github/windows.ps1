@@ -49,6 +49,10 @@ Click 382 34 1000; Keys "Buy oat milk"; Shot tasks-new; Keys "{ENTER}"; Nap 700;
 Click 200 84; Keys "oat"; Shot tasks-find; Keys "^a{BACKSPACE}"
 $o = Origin; [void][Win]::SetCursorPos($o.X + 200, $o.Y + 500); Roll 15; Nap 1000; Shot tasks-scrolled
 Click 200 300 1000; Click 200 200; Keys "Line one{ENTER}Line two"; Shot tasks-note
+Keys "{UP}{HOME}New +{DOWN}"; Shot tasks-marked; Keys "^c{END}{ENTER}^v"; Shot tasks-pasted
+$o = Origin; [void][Win]::SetCursorPos($o.X + 45, $o.Y + 172); Nap 80; [Win]::mouse_event(2, 0, 0, 0, 0); Nap 80
+foreach ($at in @(60, 180), @(80, 189)) { [void][Win]::SetCursorPos($o.X + $at[0], $o.Y + $at[1]); Nap 80 }; [Win]::mouse_event(4, 0, 0, 0, 0); Nap 500; Shot tasks-dragged
+Keys "{BACKSPACE}"; Shot tasks-cut; Keys "^z"; Shot tasks-undone
 Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 ((High) - 25) 1000
 Set-ItemProperty $look AppsUseLightTheme 0 -Type DWord
 Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue; Start-Process notepad; Nap 1500; Stop-Process -Name notepad -Force

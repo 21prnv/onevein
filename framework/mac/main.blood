@@ -13,7 +13,7 @@ extern service Device {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, Device } {
+    provide { ui.WindowHost, ui.engine.HostTextProbe.Live, Device } {
         let first = host.room(0)
         // The first call only tells the size.
         first = host.room(Device.first(mut first))
