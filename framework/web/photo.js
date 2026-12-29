@@ -1,6 +1,8 @@
 // Photos the user takes or picks. The page keeps each one as an upright JPEG in the browser's database. Coding
 // it again also drops where it was taken, which people do not expect to send along.
 
+import { APP } from './app.js'
+
 /// The longest side a photo keeps, in pixels. The other platforms use the same.
 const LARGEST = 4096
 
@@ -13,7 +15,7 @@ const near = new Map()
 
 let shelf = null
 const database = () => shelf ??= new Promise((done, fail) => {
-  const open = indexedDB.open('onevein', 1)
+  const open = indexedDB.open(`onevein:${APP}`, 1)
   open.onupgradeneeded = () => open.result.createObjectStore('photos')
   open.onsuccess = () => done(open.result)
   open.onerror = () => fail(open.error)

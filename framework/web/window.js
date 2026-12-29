@@ -2,6 +2,7 @@
 // move, which `vein.Touch` turns into scrolling, the address bar and back button, which follow the pages of
 // `vein.pages`, pictures, and the messages between the app and the browser.
 import { QUAD_OVERLAY } from './abi.js'
+import { APP } from './app.js'
 import { decodeHalf } from './render.js'
 import { openWindow as open } from './blood_window.js'
 import * as photos from './photo.js'
@@ -109,8 +110,9 @@ function unpack(bytes) {
 const night = matchMedia('(prefers-color-scheme: dark)')
 const look = () => pack('look', night.matches ? 'dark' : 'light')
 
-// What `Env.save` keeps. A browser can refuse to keep anything, and then the app works without it.
-const KEPT = 'onevein:'
+// What `Env.save` keeps. A browser can refuse to keep anything, and then the app works without it. All apps at
+// one address share its storage, such as those in the folders of one website, so the ID of the app is in the name.
+const KEPT = `onevein:${APP}:`
 function kept() {
   try {
     return Object.keys(localStorage).filter(k => k.startsWith(KEPT))
@@ -125,7 +127,7 @@ function keep(key, value) {
 }
 
 // Where the state of the app waits while the page loads a new version of it.
-const BEFORE = 'onevein.before'
+const BEFORE = `onevein.before:${APP}`
 
 /// Asks `onevein run` twice a second whether there is a new version. Only its own pages call this.
 export async function live() {

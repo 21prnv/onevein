@@ -133,6 +133,7 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     // `host.js` loads `window.js`, so OneVein's own goes there and loads Blood's.
     copy("${kit.web}/js/window.js", "$out/blood_window.js")?
     for name in ["window", "photo", "place", "remind"] { copy("$FRAMEWORK/web/$name.js", "$out/$name.js")? }
+    write("$out/app.js", "// Which app this is. What it saves in the browser goes under this name.\nexport const APP = '${p.id}'\n")?
     copy("${kit.ui}/linux/shaders.wgsl.inc", "$out/ui.wgsl")?
     p.fill_file("platforms/web/index.html", "$out/index.html")?
     if kit.live {
