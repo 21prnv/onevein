@@ -15,7 +15,10 @@ fn Project.build_linux(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys
     write(cc, "#!/bin/sh\nexec '$clang' '-Wl,-rpath,$$ORIGIN/lib' \"$$@\"\n")?
     call("chmod", ["+x", cc.clone()])?
     let _ = blood(["BLOOD_CC=$cc"], kit.job(["desk.main", "-o", "$out/$name"]))?
-    copy("/usr/local/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
+    // An app that still runs goes on with the old file. Writing over it would crash that app.
+    let library = "$out/lib/libwgpu_native.so"
+    std.sys.Fs.remove(library) catch { _ => () }
+    copy("/usr/local/lib/libwgpu_native.so", library)?
     let _ = copy_assets(out)?
     copy("${icons("linux")?}/icon.png", "$out/$name.png")?
     write("$out/$name.desktop", "[Desktop Entry]\nType=Application\nName=${p.name}\nExec=\"$name\"\nIcon=$name\nTerminal=false\n")?

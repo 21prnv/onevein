@@ -1,7 +1,7 @@
 /// Reads what the user typed and starts the right job.
 namespace onevein
 
-const HELP: str = "OneVein: one app for Mac, Linux, web, iPhone and Android, written in Blood.
+const HELP: str = "OneVein: one app for Mac, Windows, Linux, web, iPhone and Android, written in Blood.
 
   onevein create <folder>    Make a new app
   onevein run [platform]     Build the app, open it, and keep it up to date while you change
@@ -12,7 +12,8 @@ const HELP: str = "OneVein: one app for Mac, Linux, web, iPhone and Android, wri
 Platforms
   mac, ios                   On a Mac
   linux                      On Linux
-  web, android               On either
+  windows                    On Windows
+  web, android               On all of them
 
 Options
   --id com.company.app       create: the app's ID in the stores
