@@ -334,20 +334,24 @@ the answer comes as an event for `"water"`. `s.env.trouble("water")` says it if 
 
 `bin/onevein` finds `framework/` and `template/` next to `bin/`, so keep them together.
 
-## Results, 28 December 2026
+## Results
 
 A new app builds for all four platforms in 19 seconds. Work for one frame while scrolling the 10,000 row
 list, where a 60 Hz screen allows 16.7 ms:
 
 | Platform | Typical | 95% of frames under | App size |
 | --- | --- | --- | --- |
-| iPhone 17 Pro simulator | 0.57 ms | 1.1 ms | 2.2 MB |
-| Android emulator | 1.1 ms | 2.6 ms | 1.1 MB |
-| Web, in a Chromium browser | 0.4 ms | 0.8 ms | 0.8 MB app file (0.3 MB compressed), plus 0.2 MB of page code |
+| iPhone 17 Pro simulator | 0.57 ms | 1.1 ms | 2.9 MB |
+| Android emulator | 1.1 ms | 2.6 ms | 0.7 MB |
+| Web, in a Chromium browser | 0.4 ms | 0.8 ms | 1.3 MB app file (0.5 MB compressed), plus 0.2 MB of page code |
 
-Android drew 60 frames a second, with 5 of 645 frames late. In `bench`, which leaves out real text and
-the GPU, a frame takes 26 microseconds for 1,000 rows and for 1 million rows. All of it ran on one Mac. No real phone was tested, and
-nothing was compared with Flutter.
+These times are from the first version, on 28 December 2026. Android then drew 60 frames a second, with 5 of
+645 frames late. The sizes are from 29 December.
+
+`bench` leaves out real text and the GPU. There a frame takes 39 microseconds, for 1,000 rows and for
+1 million. In the first version, which had no tabs, search or themes, it was 27.
+
+All of it ran on one Mac. No real phone was tested, and nothing was compared with Flutter.
 
 ## What is missing
 
