@@ -22,17 +22,33 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
 async function openApp(args) {
   const app = {}
   const instantiate = WebAssembly.instantiate
-  WebAssembly.instantiate = async (...given) => {
-    const { module, instance } = await instantiate.apply(WebAssembly, given)
+  WebAssembly.instantiate = async bytes => {
+    const code = await WebAssembly.compile(bytes)
+    // The code also names functions of Blood's windows on other platforms. It never gets to them here.
+    const env = Object.fromEntries(WebAssembly.Module.imports(code).map(({ name }) => [name, () => { throw Error(`There is no ${name} in a browser`) }]))
+    env.onevein_width = (...text) => width(app, ...text)
+    const instance = await instantiate(code, { env })
     app.call = instance.exports
     const open_surface = (...size) => {
       lend(app, first(), (at, length) => { app.handle = instance.exports.open_surface(...size, at, length) })
       return app.handle
     }
+    // Blood's page refuses an app that asks the browser for anything, so it gets to see an empty one.
+    const module = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
     return { module, instance: { exports: { ...instance.exports, open_surface } } }
   }
   try { app.ui = await open(...args) } finally { WebAssembly.instantiate = instantiate }
   return app
+}
+
+/// The fonts of `ui.FACE_*`, as in `FACES` of Blood's `render.js`.
+const FACES = ['400 {}px system-ui,sans-serif', '500 {}px system-ui,sans-serif', '600 {}px system-ui,sans-serif', '700 {}px system-ui,sans-serif', '400 {}px ui-monospace,SFMono-Regular,Menlo,monospace', '300 {}px system-ui,sans-serif', '400 {}px ui-monospace,SFMono-Regular,Menlo,monospace']
+const ruler = document.createElement('canvas').getContext('2d')
+const letters = new TextDecoder()
+/// How wide the text at `at` in the app's memory is on one line.
+function width(app, at, length, size, face) {
+  ruler.font = (FACES[face] ?? FACES[0]).replace('{}', size)
+  return ruler.measureText(letters.decode(new Uint8Array(app.call.memory.buffer, at, length))).width
 }
 
 const ROOM = 4096

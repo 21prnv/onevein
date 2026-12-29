@@ -1,0 +1,178 @@
+/// Text for platforms that can say how wide a word is, but not to Blood's layout, such as a browser. The app
+/// draws itself, `Ruler.learn` asks about the words that are new, and then the layout looks them up.
+namespace host
+
+/// So many widths are kept, and then it starts again.
+const MOST: u64 = 20_000
+
+/// The widths of words and of single characters, by `key`.
+struct Words { known: Map<u64, f32> }
+
+/// Measures text with the widths it learned. The height of a line is Blood's.
+@derive(Copy)
+pub struct Ruler {
+    /// The `Words`, which more than one part of a step needs.
+    words: u64
+}
+
+pub fn Ruler.open() -> Ruler { Ruler { words: std.hot.box_new<Words>(Words { known: Map.new<u64, f32>() }) } }
+
+fn key(text: [u8], size: f32, face: u32) -> u64 {
+    let k: u64 = 0xcbf2_9ce4_8422_2325
+    for b in text { k = (k ^ b.to_u64()).wrapping_mul(0x100_0000_01b3) }
+    (k ^ size.to_bits().to_u64()).wrapping_mul(0x100_0000_01b3) ^ (face.to_u64() << 60)
+}
+
+/// Asks `ask` about every new word of a screen that was drawn, and is not laid out yet.
+pub fn Ruler.learn(b: Ruler, d: ui.engine.Decl, ask: |[u8], f32, u32| -> f32) {
+    let .Some(w) = std.hot.try_box_take<Words>(b.words) else { return }
+    defer { std.hot.box_put<Words>(b.words, move w) }
+    if w.known.len() > MOST { w.known = Map.new<u64, f32>() }
+    for i in 0..d.text_len.len() {
+        let (from, to) = span(d.bytes, d.text_at[i], d.text_len[i])
+        if from == to { continue }
+        let (size, face) = (d.font[i].effective_pt(), d.font[i].face.to_u32())
+        w.learn_text(d.bytes[from..to], size, face, ask)
+    }
+}
+
+fn Words.learn_text(mut w: Words, text: [u8], size: f32, face: u32, ask: |[u8], f32, u32| -> f32) {
+    w.learn(" ", size, face, ask)
+    let at: u64 = 0
+    while at < text.len() {
+        let end = word_end(text, at)
+        if end > at && w.learn(text[at..end], size, face, ask) {
+            // A word that is too long for a line breaks somewhere inside.
+            while at < end {
+                let next = vein.next_character(text, at)
+                w.learn(text[at..next], size, face, ask)
+                at = next
+            }
+        }
+        at = end + 1
+    }
+}
+
+/// Returns whether `text` is new.
+fn Words.learn(mut w: Words, text: [u8], size: f32, face: u32, ask: |[u8], f32, u32| -> f32) -> bool {
+    let k = key(text, size, face)
+    if w.known.contains(k) { return false }
+    w.known.insert(k, ask(text, size, face))
+    true
+}
+
+/// Where the word at `at` ends.
+fn word_end(text: [u8], at: u64) -> u64 {
+    let end = at
+    while end < text.len() && text[end] != ' ' && text[end] != '\n' { end += 1 }
+    end
+}
+
+fn Ruler.width(b: Ruler, text: [u8], size: f32, face: u32) -> f32 {
+    let .Some(w) = std.hot.try_box_take<Words>(b.words) else { return 0.0 }
+    defer { std.hot.box_put<Words>(b.words, move w) }
+    let space = w.width(" ", size, face)
+    let sum: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() {
+        let end = word_end(text, at)
+        if end > at { sum += w.width(text[at..end], size, face) }
+        if end < text.len() { sum += space }
+        at = end + 1
+    }
+    sum
+}
+
+fn Words.width(w: Words, text: [u8], size: f32, face: u32) -> f32 {
+    let known = w.known.get(key(text, size, face)) catch { _ => -1.0 }
+    if known >= 0.0 { return known }
+    // A part of a word. Text that fades out may be forgotten already, so it gets Blood's guess.
+    let sum: f32 = 0.0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = vein.next_character(text, at)
+        sum += w.known.get(key(text[at..next], size, face)) catch { _ => 7.0 * size / 13.0 }
+        at = next
+    }
+    sum
+}
+
+impl ui.engine.TextSystem for Ruler {
+    fn line(t: Ruler, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
+        let (from, to) = span(bytes, at, len)
+        ui.engine.GlyphMetrics { w: t.width(bytes[from..to], font.effective_pt(), font.face.to_u32()), ..t.empty(font) }
+    }
+    fn wrap(t: Ruler, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32, limit: f32) -> ui.engine.GlyphMetrics {
+        let (from, to) = span(bytes, at, len)
+        let text = bytes[from..to]
+        let (size, face) = (font.effective_pt(), font.face.to_u32())
+        let w: f32 = 0.0
+        let lines: u64 = 0
+        let next = Option<u64>.Some { value: 0 }
+        while next is .Some(start) {
+            let l = vein.line_at(text, start, limit, { piece => t.width(piece, size, face) })
+            w = std.num.max(w, t.width(text[l.from..l.to], size, face))
+            lines += 1
+            next = l.next
+        }
+        ui.engine.GlyphMetrics { w, h: font.block_height(16.0 * font.effective_scale(), lines), ..t.empty(font) }
+    }
+    fn empty(t: Ruler, font: ui.Font) -> ui.engine.GlyphMetrics {
+        let _ = t
+        let one = ui.OutlineText {}
+        one.empty(font)
+    }
+}
+
+fn span(bytes: Vec<u8>, at: u32, len: u32) -> (u64, u64) {
+    let from = std.num.min(at.to_u64(), bytes.len())
+    (from, std.num.min(from + len.to_u64(), bytes.len()))
+}
+
+/// Puts one run for each line in the place of every run with more than one. `text` is the text of the frame,
+/// and `room` is empty again afterwards.
+pub fn split_lines(b: Ruler, text: [u8], mut runs: Vec<ui.engine.TextRun>, mut room: Vec<ui.engine.TextRun>) {
+    let any = false
+    for r in runs { if is_tall(r) { any = true } }
+    if !any { return }
+    room.clear()
+    for r in runs { if is_tall(r) { split(b, text, r, mut room) } else { room.push(r) } }
+    runs.clear()
+    for r in room { runs.push(r) }
+    room.clear()
+}
+
+fn is_tall(r: ui.engine.TextRun) -> bool {
+    ui.engine.text_run_is_wrapped(r.align, r.size_milli.to_f32() / 16.0, std.simd.f32x4.to_array(r.rect)[3])
+}
+
+fn split(b: Ruler, text: [u8], r: ui.engine.TextRun, mut out: Vec<ui.engine.TextRun>) {
+    let from = r.byte_off.to_u64()
+    if from + r.byte_len.to_u64() > text.len() { return }
+    let text = text[from..from + r.byte_len.to_u64()]
+    let size = r.size_milli.to_f32() / 16.0
+    let face = r.face.to_u32()
+    // The space between lines, and how much larger the text is drawn, are packed into the clip.
+    let step = 16.0 * size / 13.0
+    let zoom: f32 = 1.0
+    if r.align & ui.engine.RUN_BANDED != 0 {
+        let more = std.simd.f32x4.to_array(r.clip)
+        let pitch = (more[1].to_bits() >> 19) & 0xfff
+        if pitch > 0 { step = pitch.to_f32() / 16.0 }
+        if more[2] > 0.0 { zoom = more[2] }
+    }
+    let at = std.simd.f32x4.to_array(r.rect)
+    let top = at[1]
+    let next = Option<u64>.Some { value: 0 }
+    while next is .Some(start) {
+        let l = vein.line_at(text, start, at[2] / zoom, { piece => b.width(piece, size, face) })
+        out.push(ui.engine.TextRun {
+            rect: std.simd.f32x4.from_array([at[0], top, at[2], step * zoom])
+            byte_off: r.byte_off + l.from.to_u32()
+            byte_len: (l.to - l.from).to_u32()
+            ..r
+        })
+        top += step * zoom
+        next = l.next
+    }
+}

@@ -1,0 +1,35 @@
+namespace host
+
+/// A ruler that knows `text`, where every byte is half as wide as the text is high.
+fn knows(text: str) -> Ruler {
+    let b = Ruler.open()
+    let .Some(w) = std.hot.try_box_take<Words>(b.words) else { return b }
+    w.learn_text(std.bytes.of_str(text), 10.0, 0, { piece, size, _ => piece.len().to_f32() * size / 2.0 })
+    std.hot.box_put<Words>(b.words, move w)
+    b
+}
+
+test "text is measured by its words" {
+    let b = knows("one two three")
+    assert b.width("one two", 10.0, 0) == 35.0
+    assert b.width("one  thr", 10.0, 0) == 40.0
+    let bytes = std.bytes.of_str("one two three")
+    let font = ui.Font.sized(10.0, 0)
+    assert b.line(font, bytes, 4, 9).w == 45.0
+    let ink = b.wrap(font, bytes, 0, 13, 36.0)
+    assert ink.w == 35.0
+    assert ink.h > b.empty(font).h * 1.9
+}
+
+test "a long text becomes one run for each line" {
+    let text = std.bytes.of_str("one two three")
+    let b = knows("one two three")
+    let run = ui.engine.text_run(ui.Rect.new(5.0, 7.0, 36.0, 25.0), ui.Rect.new(0.0, 0.0, 100.0, 100.0), 0, 13, 10.0, 0, 1, 0, 0, 0, 255)
+    let runs: Vec<ui.engine.TextRun> = [run]
+    let room: Vec<ui.engine.TextRun> = []
+    split_lines(b, text, mut runs, mut room)
+    assert runs.len() == 2
+    assert runs[1].byte_off == 8 && runs[1].byte_len == 5
+    let at = std.simd.f32x4.to_array(runs[1].rect)
+    assert at[0] == 5.0 && at[1] > 19.0 && at[1] < 20.0 && at[2] == 36.0
+}

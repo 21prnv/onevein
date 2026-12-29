@@ -1,0 +1,7 @@
+namespace web
+
+/// The page. See `window.js`.
+extern service Page {
+    /// How wide `text` is on one line, in points. `face` is one of `ui.FACE_*`.
+    fn width(text: [u8], size: f32, face: u32) -> f32 = "onevein_width"
+}
