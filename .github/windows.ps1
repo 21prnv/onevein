@@ -24,6 +24,8 @@ function See($app, $ms = 1500) {
   $script:w = $script:p.MainWindowHandle; [void][Win]::SetForegroundWindow($script:w); Nap $ms
 }
 function Click($x, $y, $ms = 600) { $o = Origin; [void][Win]::SetCursorPos($o.X + $x, $o.Y + $y); Nap 80; [Win]::mouse_event(2, 0, 0, 0, 0); Nap 40; [Win]::mouse_event(4, 0, 0, 0, 0); Nap $ms }
+# This screen is lower than the window wants to be.
+function High { $b = New-Object Win+Box; [void][Win]::GetClientRect($script:w, [ref]$b); $b.B }
 function Roll($n) { for ($i = 0; $i -lt $n; $i++) { [Win]::mouse_event(0x800, 0, 0, -120, 0); Nap 20 } }
 function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Nap 500 }
 function Shot($name, [switch]$all) {
@@ -47,7 +49,7 @@ Click 382 34 1000; Keys "Buy oat milk"; Shot tasks-new; Keys "{ENTER}"; Nap 700;
 Click 200 84; Keys "oat"; Shot tasks-find; Keys "^a{BACKSPACE}"
 $o = Origin; [void][Win]::SetCursorPos($o.X + 200, $o.Y + 500); Roll 15; Nap 1000; Shot tasks-scrolled
 Click 200 300 1000; Click 200 200; Keys "Line one{ENTER}Line two"; Shot tasks-note
-Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 735 1000
+Click 200 270; Shot tasks-remind; Keys "{ESC}"; Click 315 ((High) - 25) 1000
 Set-ItemProperty $look AppsUseLightTheme 0 -Type DWord
 Stop-Process -Name msedge -Force -ErrorAction SilentlyContinue; Start-Process notepad; Nap 1500; Stop-Process -Name notepad -Force
 [void][Win]::SetForegroundWindow($w); Nap 1000; Shot tasks-dark
