@@ -1,0 +1,141 @@
+/// What the app asks of the computer it runs on, and what it gets from it.
+namespace desk
+
+/// Where the app keeps its things.
+struct Folders {
+    /// What the user would miss.
+    data: str
+    /// What can be made again.
+    cache: str
+    /// The files that came with the app.
+    assets: str
+}
+
+fn Folders.find() -> Folders needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let me = std.sys.Process.self_path() catch { _ => "" }
+    let assets = "${parent(std.sys.Fs.resolve(me) catch { _ => me })}/assets"
+    if std.os.windows() {
+        let home = std.sys.Env.var("USERPROFILE") ?? "."
+        return Folders {
+            data: "${folder("APPDATA", "$home/AppData/Roaming")}/$ID"
+            cache: "${folder("LOCALAPPDATA", "$home/AppData/Local")}/$ID"
+            assets
+        }
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    Folders { data: "${folder("XDG_DATA_HOME", "$home/.local/share")}/$ID", cache: "${folder("XDG_CACHE_HOME", "$home/.cache")}/$ID", assets }
+}
+
+fn folder(name: str, or: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? or }
+
+/// The folder that `path` is in. Windows writes `\` between names, and also reads `/`.
+fn parent(path: str) -> str {
+    let plain = if std.os.windows() { path.replace("\\", "/") } else { path.clone() }
+    let at = plain.len
+    while at > 0 && plain.byte(at - 1) != '/' { at -= 1 }
+    if at < 2 { "." } else { plain[0..at - 1].clone() }
+}
+
+fn Folders.pictures(f: Folders) -> str { "${f.cache}/pictures" }
+
+/// Where the photo called `name` is, such as "photo:3f2a.jpg". Any other name gives a path to nothing.
+pub fn Folders.photo(f: Folders, name: str) -> str { if name.starts_with("photo:") && inside(name[6..name.len]) { "${f.data}/photos/${name[6..name.len]}" } else { "" } }
+
+pub fn Folders.asset(f: Folders, name: str) -> str { if inside(name) { "${f.assets}/$name" } else { "" } }
+
+/// Whether `name` stays in the folder it is looked up in.
+fn inside(name: str) -> bool { !(name.is_empty() || name.starts_with("/") || name.starts_with(".") || name.contains("..") || name.contains("\\") || name.contains(":")) }
+
+pub struct Device {
+    folders: Folders
+    /// What the app saved, by name.
+    kept: Vec<(str, str)> = []
+    /// Work that no worker took yet.
+    tasks: Vec<Task> = []
+    /// Messages for the app.
+    news: Vec<u8> = []
+    /// The folder where `onevein run` and the app leave things for each other. It is empty in every other app.
+    live: str = ""
+    /// How often the window had its turn, up to 2.
+    turns: u32 = 0
+}
+
+fn Device.open() -> Device needs { System, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let d = Device { folders: Folders.find(), live: std.sys.Env.var("ONEVEIN_LIVE") ?? "" }
+    d.say(look())
+    let kept = std.sys.Fs.read("${d.folders.data}/kept") catch { _ => [] }
+    for m in vein.unpack(kept.view_of()) { if m.text(0) == "kept" { d.kept.push((m.text(1), m.text(2))) } }
+    d.news.push_bytes(kept.view_of())
+    d.tasks.push(.Tidy)
+    if d.live.is_empty() { return d }
+    let path = "${d.live}/state"
+    let before = std.sys.Fs.read(path) catch { _ => [] }
+    if before.len() > 0 {
+        d.news.push_bytes(before.view_of())
+        std.sys.Fs.remove(path) catch { _ => () }
+    }
+    d.tasks.push(.Watch(d.live.clone()))
+    d
+}
+
+fn Device.say(mut d: Device, m: vein.Message) { d.news.push_bytes(m.pack().view_of()) }
+
+/// The messages for the app, since the last time.
+fn Device.take(mut d: Device) -> Vec<u8> { std.mem.replace(mut d.news, []) }
+
+/// Does what the app asked for in `calls`, hands out work, and returns what there is for the app.
+fn Device.turn(
+    mut d: Device, sh: ui.Window, calls: [u8], jobs: std.sync.Channel<Job>, done: std.sync.Channel<Vec<u8>>,
+) -> Vec<u8> needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    for m in vein.unpack(calls) { d.handle(sh, m) }
+    while d.tasks.len() > 0 {
+        let job = Job { task: d.tasks.remove(0) catch { _ => break }, window: sh.host_handle(), folders: d.folders.clone() }
+        if move jobs.try_send(move job) is .Err(.Full { item }) { d.tasks.insert(0, item.task) catch { _ => () }; break }
+    }
+    while done.try_recv() is .Ok(m) { d.news.push_bytes(m.view_of()) }
+    if d.turns < 2 {
+        d.turns += 1
+        // The first frame is on the screen, so the window of the last version can go.
+        if d.turns == 2 && !d.live.is_empty() { std.sys.Fs.write_atomic("${d.live}/ready", []) catch { _ => () } }
+    }
+    d.take()
+}
+
+fn Device.handle(mut d: Device, sh: ui.Window, m: vein.Message) needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    match m.text(0) {
+        "keep" => { d.drop(m.text(1)); d.kept.push((m.text(1), m.text(2))); d.save() }
+        "forget" => { d.drop(m.text(1)); d.save() }
+        "ask" => d.tasks.push(.Ask(m.clone()))
+        // An answer that comes anyway is dropped by the app.
+        "stop" => d.tasks.retain(|t| !(t is .Ask(a) && a.text(1) == m.text(1)))
+        "picture" => {
+            let scale = if sh.window_display() is .Some(s) { s.scale } else { 1.0 }
+            d.tasks.push(.Picture { n: m.number(1), from: m.text(2), w: pixels(m.number(3), scale), h: pixels(m.number(4), scale), inside: m.text(5) == "inside" })
+        }
+        "unwanted" => d.tasks.retain(|t| !(t is .Picture { n, .. } && n == m.number(1)))
+        "launch" => d.tasks.push(.Open(m.text(1)))
+        // There is no menu for sharing that every computer has.
+        "share" | "copy" => { let _ = sh.clipboard_write(m.text(1)) }
+        "photo" => d.tasks.push(.Pick(m.number(1)))
+        "discard" => std.sys.Fs.remove(d.folders.photo(m.text(1))) catch { _ => () }
+        "remind" | "locate" => d.say(message(["answer", m.text(1), "0", "not here", ""]))
+        // The user may have picked other colours in the meantime.
+        "front" => d.tasks.push(.Look)
+        "state" => if !d.live.is_empty() { std.sys.Fs.write_atomic("${d.live}/state", m.pack().view_of()) catch { _ => () } }
+        "note" => std.sys.Stdio.eprintln("OneVein: ${m.text(1)}")
+        _ => ()
+    }
+}
+
+/// How many pixels `points` take on this screen.
+fn pixels(points: u32, scale: f32) -> u32 { std.num.min(std.f32.ceil(points.to_f32() * scale), 8192.0).to_u32() }
+
+fn Device.drop(mut d: Device, key: str) { d.kept.retain(|k| k.0 != key) }
+
+fn Device.save(d: Device) needs { std.sys.Fs, std.sys.Stdio } {
+    let all: Vec<u8> = []
+    for (key, value) in d.kept { all.push_bytes(message(["kept", key.clone(), value.clone()]).pack().view_of()) }
+    try { std.sys.Fs.make_dir_all(d.folders.data)?; std.sys.Fs.write_atomic("${d.folders.data}/kept", all.view_of())? } catch {
+        std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("OneVein: could not save to $path: ${kind.message()}")
+    }
+}

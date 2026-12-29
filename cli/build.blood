@@ -2,26 +2,42 @@
 /// a build makes goes in `build/.work`.
 namespace onevein
 
-const PLATFORMS: [str; 4] = ["mac", "web", "ios", "android"]
+const PLATFORMS: [str; 6] = ["mac", "web", "ios", "android", "linux", "windows"]
 const OLDEST_IOS: str = "17.4"
 const OLDEST_ANDROID: str = "28"
 
 /// Runs `onevein build`.
-fn build(args: Args) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn build(args: Args) needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
     let p = Project.open()?
     if args.target is .Some(platform) { let _ = p.build_for(platform)?; return }
     let failed: Vec<str> = []
     for platform in PLATFORMS {
+        if is_elsewhere(platform) { continue }
         try { let _ = p.build_for(platform)? } catch { Stop { message } => { say(message); failed.push(platform.clone()) } }
     }
     if failed.len() > 0 { fail Stop { message: "Could not build for: ${std.text.join(failed, ", ")}" } }
 }
 
+/// Whether `platform` needs another kind of computer than this one.
+fn is_elsewhere(platform: str) -> bool {
+    match platform {
+        "mac" | "ios" => native() != "mac"
+        "linux" | "windows" => native() != platform
+        _ => false
+    }
+}
+
 /// Builds for `platform` and returns the path of the finished app. A `live` one is for `onevein run`: it is
 /// not as fast, builds in about a second, and takes new versions of itself while it runs.
-fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    if !(platform is "mac" | "web" | "ios" | "android") {
-        fail Stop { message: "There is no platform \"$platform\". Pick mac, web, ios or android." }
+fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    if !PLATFORMS.any(|name| name == platform) {
+        fail Stop { message: "There is no platform \"$platform\". Pick mac, linux, windows, web, ios or android." }
+    }
+    if is_elsewhere(platform) {
+        fail Stop { message: match platform {
+            "mac" | "ios" => "Building for $platform needs a Mac."
+            _ => "Building for $platform needs a computer with ${if platform == "linux" { "Linux" } else { "Windows" }}. GitHub has free ones: see \"Linux and Windows\" in OneVein's README."
+        } }
     }
     say("Building ${p.name} for $platform...")
     let start = std.perf.now_ns()
@@ -30,14 +46,32 @@ fn Project.build_for(p: Project, platform: str, live: bool = false) -> str needs
     empty_folder("${kit.out()}/$platform")?
     new_folder("build/.work/$platform")?
     let made = match platform {
-        "mac" => p.build_mac(kit)?
         "web" => p.build_web(kit)?
         "ios" => p.build_ios(kit)?
-        _ => p.build_android(kit)?
+        "android" => p.build_android(kit)?
+        _ => p.build_native(kit)?
     }
     let tenths = (std.perf.now_ns() - start) / 100_000_000
     say("Built $made in ${tenths / 10}.${tenths % 10} s")
     made
+}
+
+/// Builds for the computer this runs on.
+fn Project.build_native(p: Project, kit: Kit) -> str needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    match native() {
+        "linux" => p.build_linux(kit)?
+        "windows" => p.build_windows(kit)?
+        _ => p.build_mac(kit)?
+    }
+}
+
+/// The program to start, of the app that `build_native` made in `app`.
+fn Project.program(p: Project, app: str) -> str {
+    match native() {
+        "linux" => "$app/${p.short()}"
+        "windows" => "$app/${p.name}.exe"
+        _ => "$app/Contents/MacOS/App"
+    }
 }
 
 /// Where Blood's own platform code is on this computer.
@@ -57,7 +91,8 @@ fn Kit.job(kit: Kit, what: Vec<str>) -> Vec<str> {
 /// Finds the exact versions `package.lock` names, and has Blood download them if they are missing.
 fn Kit.open(live: bool) -> Kit needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let lock = std.sys.Fs.read_text("package.lock") catch { _ => fail Stop { message: "package.lock is missing. Make it with: blood pkg lock" } }
-    let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "${user_home()}/.cache/blood/v1/pkgs"
+    let usual = if std.os.windows() { "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/blood/cache" } else { "${user_home()}/.cache/blood" }
+    let store = std.sys.Env.var("BLOOD_PKG_CACHE") ?? "$usual/v1/pkgs"
     let kit = Kit { ui: "$store/${locked(lock, "ui")?}", web: "$store/${locked(lock, "ui.web")?}", android: "$store/${locked(lock, "ui.android")?}", live }
     if !is_there(kit.ui) || !is_there(kit.web) || !is_there(kit.android) { let _ = blood([], ["pkg", "fetch"])? }
     kit
@@ -117,15 +152,7 @@ fn Project.build_mac(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
 
 fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let out = "${kit.out()}/web"
-    // The Android NDK has the only WebAssembly linker most computers already have.
-    let settings: Vec<str> = []
-    if std.sys.Env.var("BLOOD_WASM_LD") is .None {
-        let tools = ndk_tools() catch {
-            _ => fail Stop { message: "The web build needs a WebAssembly linker. The Android NDK has one: in Android Studio, open SDK Manager, then SDK Tools, and tick NDK. If you have your own, set BLOOD_WASM_LD to its path." }
-        }
-        settings = ["BLOOD_CC=$tools/clang", "BLOOD_WASM_LD=$tools/wasm-ld"]
-    }
-    let _ = blood(settings, kit.job(["web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"]))?
+    let _ = blood(web_tools()?, kit.job(["web", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "-o", "$out/surface.wasm"]))?
     for name in ["abi", "trap", "host", "render", "editor"] { copy("${kit.web}/js/$name.js", "$out/$name.js")? }
     // Blood's page only has fields with one line. `window.js` says which ones have more.
     swap("$out/host.js", "document.createElement(input ? 'input' : 'button')", "document.createElement(input ? globalThis.oneveinField(id) : 'button')")?
@@ -145,6 +172,21 @@ fn Project.build_web(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.F
     for name in ["64", "192", "512", "apple", "full"] { copy("$made/icon-$name.png", "$out/icon-$name.png")? }
     write("$out/app.webmanifest", p.web_app())?
     out
+}
+
+/// Tells Blood where a compiler and a linker for WebAssembly are.
+fn web_tools() -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    if std.sys.Env.var("BLOOD_WASM_LD") is .Some(_) { return [] }
+    // On a Mac, the Android NDK has the only ones that most people have.
+    if native() != "mac" {
+        for more in ["", "-23", "-22", "-21", "-20", "-19"] {
+            if works("wasm-ld$more", ["--version"]) { return ["BLOOD_CC=${std.sys.Env.var("BLOOD_CC") ?? "clang$more"}", "BLOOD_WASM_LD=wasm-ld$more"] }
+        }
+    }
+    let tools = ndk_tools() catch {
+        _ => fail Stop { message: "The web build needs a WebAssembly linker. The Android NDK has one: in Android Studio, open SDK Manager, then SDK Tools, and tick NDK. If you have your own, set BLOOD_WASM_LD to its path." }
+    }
+    ["BLOOD_CC=${tool("$tools/clang")}", "BLOOD_WASM_LD=${tool("$tools/wasm-ld")}"]
 }
 
 /// Builds for the iPhone simulator. A real iPhone needs an Apple signing certificate.
@@ -190,7 +232,8 @@ fn code_ios(kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
 /// The same for Android, which always has the code in a library.
 fn code_android(kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let path = "build/.work/android/apk/lib/arm64-v8a/libapp.so"
-    let _ = blood(["ANDROID_NDK_HOME=${ndk()?}"], kit.job(["android", "--emit", "cdylib", "--target", "android-arm64", "-o", path.clone()]))?
+    // Without a compiler of the user's own, Blood takes the one in the NDK.
+    let _ = blood(["ANDROID_NDK_HOME=${ndk()?}", "BLOOD_CC"], kit.job(["android", "--emit", "cdylib", "--target", "android-arm64", "-o", path.clone()]))?
     path
 }
 
@@ -219,10 +262,10 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     let compile: Vec<str> = ["-nowarn", "--release", "11", "-cp", jar.clone(), "-d", "$work/classes"]
     for path in files("$FRAMEWORK/android/java", ".java")? { compile.push(path.clone()) }
     for path in files("${kit.android}/java", ".java")? { compile.push(path.clone()) }
-    call("$java/bin/javac", compile)?
-    let shrink: Vec<str> = ["JAVA_HOME=$java", "$tools/d8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]
+    call(tool("$java/bin/javac"), compile)?
+    let shrink: Vec<str> = ["-cp", "$tools/lib/d8.jar", "com.android.tools.r8.D8", "--min-api", OLDEST_ANDROID, "--lib", jar.clone(), "--output", "$work/apk"]
     for path in files("$work/classes", ".class")? { shrink.push(path.clone()) }
-    call("env", shrink)?
+    call(tool("$java/bin/java"), shrink)?
 
     p.fill_file("platforms/android/AndroidManifest.xml", "$work/AndroidManifest.xml")?
     let link: Vec<str> = ["link", "-o", "$work/base.apk", "--manifest", "$work/AndroidManifest.xml", "-I", jar]
@@ -230,17 +273,17 @@ fn Project.build_android(p: Project, kit: Kit) -> str needs { std.sys.Env, std.s
     for folder in ["$FRAMEWORK/android/res", "${icons("android")?}/res", "platforms/android/res"] {
         if !is_there(folder) { continue }
         let packed = "$work/${folder.replace("/", "_")}.zip"
-        call("$tools/aapt2", ["compile", "--dir", folder.clone(), "-o", packed.clone()])?
+        call(tool("$tools/aapt2"), ["compile", "--dir", folder.clone(), "-o", packed.clone()])?
         // What an app has itself comes in the place of what OneVein has.
         if folder.starts_with("platforms") { link.push("-R") }
         link.push(packed)
     }
-    call("$tools/aapt2", link)?
+    call(tool("$tools/aapt2"), link)?
     let pack: Vec<str> = ["--update", "--no-manifest", "--file", "$work/base.apk", "-C", "$work/apk", "classes.dex", "-C", "$work/apk", "lib"]
     if copy_assets("$work/apk")? { for part in ["-C", "$work/apk", "assets"] { pack.push(part.clone()) } }
-    call("$java/bin/jar", pack)?
-    call("$tools/zipalign", ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
-    call("env", ["JAVA_HOME=$java", "$tools/apksigner", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
+    call(tool("$java/bin/jar"), pack)?
+    call(tool("$tools/zipalign"), ["-f", "-P", "16", "4", "$work/base.apk", "$work/aligned.apk"])?
+    call(tool("$java/bin/java"), ["-jar", "$tools/lib/apksigner.jar", "sign", "--ks", test_key(java)?, "--ks-pass", "pass:android", "--out", apk.clone(), "$work/aligned.apk"])?
     apk
 }
 
@@ -249,7 +292,7 @@ fn test_key(java: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     let key = "${user_home()}/.android/debug.keystore"
     if !is_there(key) {
         new_folder("${user_home()}/.android")?
-        call("$java/bin/keytool", [
+        call(tool("$java/bin/keytool"), [
             "-genkeypair", "-keystore", key.clone(), "-storepass", "android", "-keypass", "android", "-alias", "androiddebugkey",
             "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US",
         ])?
@@ -273,7 +316,12 @@ fn missing(part: str) -> Stop {
 
 /// The Android SDK's folder.
 fn sdk() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
-    let path = std.sys.Env.var("ANDROID_HOME") ?? "${user_home()}/Library/Android/sdk"
+    let usual = match native() {
+        "linux" => "${user_home()}/Android/Sdk"
+        "windows" => "${std.sys.Env.var("LOCALAPPDATA") ?? "."}/Android/Sdk"
+        _ => "${user_home()}/Library/Android/sdk"
+    }
+    let path = std.sys.Env.var("ANDROID_HOME") ?? usual
     if !is_there(path) { fail Stop { message: "The Android build needs the Android SDK. Install Android Studio and open it once, or set ANDROID_HOME." } }
     path
 }
@@ -291,11 +339,16 @@ fn ndk_tools() -> str needs { std.sys.Env, std.sys.Fs } fails { Stop } {
 
 /// A Java folder: the user's own, or the one inside Android Studio.
 fn java() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    if std.sys.Env.var("JAVA_HOME") is .Some(path) && is_there("$path/bin/javac") { return path }
-    let found = attempt("/usr/libexec/java_home", []) catch { _ => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
-    let path = found.stdout.trim()
-    if found.status is .Code { code: 0 } && is_there("$path/bin/javac") { return path }
-    let studio = "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-    if is_there(studio) { return studio }
+    let places: Vec<str> = [std.sys.Env.var("JAVA_HOME") ?? ""]
+    match native() {
+        "linux" => for studio in ["${user_home()}/android-studio", "/opt/android-studio", "/usr/local/android-studio", "/snap/android-studio/current"] { places.push("$studio/jbr") }
+        "windows" => places.push("C:/Program Files/Android/Android Studio/jbr")
+        _ => {
+            let found = attempt("/usr/libexec/java_home", []) catch { _ => std.sys.Output { status: .Unknown, stdout: "", stderr: "" } }
+            if found.status is .Code { code: 0 } { places.push(found.stdout.trim().clone()) }
+            places.push("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
+        }
+    }
+    for path in places { if is_there(tool("$path/bin/javac")) { return path.clone() } }
     fail Stop { message: "The Android build needs Java. Install Android Studio, which includes it." }
 }

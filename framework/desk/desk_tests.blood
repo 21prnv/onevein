@@ -1,0 +1,61 @@
+namespace desk
+
+/// A picture whose pixels have their number in the red part.
+fn numbered(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    for i in 0..w * h { for b in [i.to_u8(), 0u8, 0, 255] { pixels.push(b) } }
+    image.Image { w, h, pixels }
+}
+
+fn reds(p: image.Image) -> Vec<u8> { [p.pixels[i * 4] for i in 0..p.pixels.len() / 4] }
+
+test "a picture that a camera held on its side is turned upright" {
+    // 0 1 2
+    // 3 4 5
+    let right = upright(numbered(3, 2), 6)
+    assert right.w == 2 && right.h == 3
+    assert reds(right) == [3, 0, 4, 1, 5, 2]
+    assert reds(upright(numbered(3, 2), 8)) == [2, 5, 1, 4, 0, 3]
+    assert reds(upright(numbered(3, 2), 3)) == [5, 4, 3, 2, 1, 0]
+    assert reds(upright(numbered(3, 2), 2)) == [2, 1, 0, 5, 4, 3]
+    assert reds(upright(numbered(3, 2), 1)) == [0, 1, 2, 3, 4, 5]
+}
+
+test "how the camera was held is read from the file" {
+    let file: Vec<u8> = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xe1, 0, 34]
+    file.push_bytes(b"Exif\0\0")
+    // A TIFF file with one entry: 0x0112, a number of 2 bytes, 1 of them, and it is 6.
+    file.push_bytes([0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0])
+    assert held(file.view_of()) == 6
+    assert held(file[0..20]) == 1
+    assert held(b"not a picture") == 1
+}
+
+test "a picture fits its place, and a small one keeps its size" {
+    let p = numbered(8, 4)
+    let cut = fit(p, 2, 2, false)?
+    assert cut.w == 2 && cut.h == 2
+    let small = fit(p, 4, 4, true)?
+    assert small.w == 4 && small.h == 4
+    // It is 4 by 2, in the middle, and see-through above and below.
+    assert small.pixels[3] == 0 && small.pixels[4 * 4 + 3] == 255 && small.pixels[12 * 4 + 3] == 0
+    let same = fit(p, 80, 40, false)?
+    assert same.w == 8 && same.h == 4 && reds(same) == reds(p)
+}
+
+test "a server says how long a picture may stay" {
+    assert lasts("HTTP/1.1 200 OK\r\nCache-Control: public, max-age=60\r\n") == 60
+    assert lasts("cache-control: no-store\r\n") == 0
+    assert lasts("Content-Type: image/png\r\n") == 3600
+    assert lasts("Cache-Control: max-age=99999999999\r\n") == 31_536_000
+}
+
+test "a name can not leave its folder" {
+    let f = Folders { data: "/data", cache: "/cache", assets: "/app/assets" }
+    assert f.photo("photo:12.jpg") == "/data/photos/12.jpg"
+    assert f.photo("photo:../kept") == ""
+    assert f.photo("12.jpg") == ""
+    assert f.asset("birds/owl.png") == "/app/assets/birds/owl.png"
+    for name in ["../kept", "/etc/passwd", "a/../../b", "C:\\x", "\\\\server\\x", ""] { assert f.asset(name) == "" }
+    assert parent("/opt/app/App") == "/opt/app"
+}

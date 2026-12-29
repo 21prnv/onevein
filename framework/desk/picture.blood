@@ -1,0 +1,129 @@
+/// Making a picture fit its place on the screen. macOS and phones do this by themselves.
+namespace desk
+
+/// How a camera held the picture, as JPEG files say it: 1 is upright, and 2 to 8 are turned or mirrored.
+pub fn held(file: [u8]) -> u32 {
+    if file.len < 4 || file[0] != 0xff || file[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= file.len && file[at] == 0xff {
+        let size = big(file, at + 2, 2)
+        // The picture itself starts here, and nothing that follows says how it was held.
+        if file[at + 1] == 0xda || size < 2 { return 1 }
+        let end = std.num.min(at + 2 + size, file.len)
+        if file[at + 1] == 0xe1 && end >= at + 18 && file[at + 4..at + 10] == b"Exif\0\0" { return held_in(file[at + 10..end]) }
+        at = end
+    }
+    1
+}
+
+/// The same for the camera's own notes, which are a small TIFF file.
+fn held_in(notes: [u8]) -> u32 {
+    let little = notes[0] == 'I'
+    let from = number(notes, 4, 4, little)
+    for i in 0..number(notes, from, 2, little) {
+        let entry = from + 2 + i * 12
+        if entry + 12 > notes.len { return 1 }
+        if number(notes, entry, 2, little) != 0x0112 { continue }
+        let how = number(notes, entry + 8, 2, little).to_u32()
+        return if how >= 1 && how <= 8 { how } else { 1 }
+    }
+    1
+}
+
+fn number(bytes: [u8], at: u64, size: u64, little: bool) -> u64 {
+    if at > bytes.len || size > bytes.len - at { return 0 }
+    if !little { return big(bytes, at, size) }
+    let n: u64 = 0
+    for i in 0..size { n = n | (bytes[at + i].to_u64() << (i * 8)) }
+    n
+}
+
+fn big(bytes: [u8], at: u64, size: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..size { n = (n << 8) | bytes[at + i].to_u64() }
+    n
+}
+
+/// Turns a picture upright that a camera held as `how`.
+pub fn upright(move p: image.Image, how: u32) -> image.Image {
+    if how < 2 || how > 8 { return move p }
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    let (wide, high) = if how >= 5 { (h, w) } else { (w, h) }
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..high { for x in 0..wide {
+        let (a, b) = match how {
+            2 => (w - 1 - x, y)
+            3 => (w - 1 - x, h - 1 - y)
+            4 => (x, h - 1 - y)
+            5 => (y, x)
+            6 => (y, h - 1 - x)
+            7 => (w - 1 - y, h - 1 - x)
+            _ => (w - 1 - y, x)
+        }
+        let from = (b * w + a) * 4
+        out.push_bytes(p.pixels[from..from + 4])
+    } }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels: move out }
+}
+
+/// Fits `p` in `w` by `h` pixels, or cuts it to them. A smaller picture keeps its size, and the result is smaller
+/// then.
+pub fn fit(p: image.Image, w: u32, h: u32, inside: bool) -> image.Image fails { image.Error } {
+    let (wide, high) = (p.w.to_f32(), p.h.to_f32())
+    let (a, b) = (w.to_f32() / wide, h.to_f32() / high)
+    let k = if inside { std.num.min(a, b) } else { std.num.max(a, b) }
+    let (to_w, to_h) = if k > 1.0 { (whole(w.to_f32() / k), whole(h.to_f32() / k)) } else { (w, h) }
+    if k > 1.0 { k = 1.0 }
+    if !inside {
+        let part = middle(p, whole(to_w.to_f32() / k), whole(to_h.to_f32() / k))
+        return image.resample(part, to_w, to_h, .Lanczos)?
+    }
+    let small = image.resample(p, whole(wide * k), whole(high * k), .Lanczos)?
+    if small.w >= to_w && small.h >= to_h { return move small }
+    around(small, to_w, to_h)
+}
+
+fn whole(x: f32) -> u32 { std.num.max(x + 0.5, 1.0).to_u32() }
+
+/// The middle `w` by `h` pixels of `p`.
+fn middle(p: image.Image, w: u32, h: u32) -> image.Image {
+    let (w, h) = (std.num.min(w, p.w).to_u64(), std.num.min(h, p.h).to_u64())
+    let (left, top) = ((p.w.to_u64() - w) / 2, (p.h.to_u64() - h) / 2)
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        let from = ((top + y) * p.w.to_u64() + left) * 4
+        out.push_bytes(p.pixels[from..from + w * 4])
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out }
+}
+
+/// `p` in the middle of `w` by `h` pixels that are see-through elsewhere.
+fn around(p: image.Image, w: u32, h: u32) -> image.Image {
+    let (wide, high) = (p.w.to_u64(), p.h.to_u64())
+    let (w, h) = (std.num.max(w.to_u64(), wide), std.num.max(h.to_u64(), high))
+    let (left, top) = ((w - wide) / 2, (h - high) / 2)
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        if y < top || y >= top + high { empty(mut out, w); continue }
+        empty(mut out, left)
+        let from = (y - top) * wide * 4
+        out.push_bytes(p.pixels[from..from + wide * 4])
+        empty(mut out, w - wide - left)
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out }
+}
+
+fn empty(mut out: Vec<u8>, pixels: u64) { for _ in 0..pixels * 4 { out.push(0) } }
+
+/// The longest side a photo keeps, in pixels. The other platforms use the same.
+const LARGEST: f32 = 4096.0
+
+/// A picture the user picked, as an upright JPEG. Coding it again also drops where it was taken, which people do
+/// not expect to send along.
+pub fn photo(file: [u8]) -> Vec<u8> fails { image.Error } {
+    let p = image.decode(file, image.Caps {})?
+    let k = LARGEST / std.num.max(p.w, p.h).to_f32()
+    if k < 1.0 { p = image.resample(p, whole(p.w.to_f32() * k), whole(p.h.to_f32() * k), .Lanczos)? }
+    // A JPEG can not be see-through.
+    image.jpeg_encode(image.flatten_rgba(upright(move p, held(file)), 0xffffff)?, 90)?
+}

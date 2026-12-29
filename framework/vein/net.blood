@@ -133,6 +133,7 @@ pub fn Env.trouble(e: Env, key: str) -> str {
             "not allowed" => "The app may not know where you are. You can allow it in the settings of your device."
             "off" => "Location is turned off on this device."
             "no notes" => "The app may not send notifications. You can allow it in the settings of your device."
+            "not here" => "This computer can not do that yet."
             "no place" => "Your location could not be found."
             _ => "The server could not be reached."
         }

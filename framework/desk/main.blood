@@ -1,0 +1,29 @@
+/// Runs the app in a window on Linux or Windows.
+namespace desk
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost, System, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
+        std.tasks.PoolTasks,
+    } { run() }
+}
+
+fn run() -> u8 needs { ui.WindowHost, System, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let d = Device.open()
+    let first = d.take()
+    // A short line, so that work nobody wants any more never starts.
+    let jobs = std.sync.Channel<Job>.new(2)
+    let done = std.sync.Channel<Vec<u8>>.new(0)
+    scope {
+        let workers = [fork { work(jobs, done) } for _ in 0..WORKERS]
+        let platform = if std.os.windows() { vein.Platform.Windows } else { vein.Platform.Linux }
+        let code = host.open_window(platform, NAME, first.view_of(), 0.0, { _ => () }, { sh, calls => d.turn(sh, calls, jobs, done) })
+        if code == 2 { std.sys.Stdio.eprintln("OneVein: no window could open. The app needs a screen, and a graphics driver that Blood can use.") }
+        // Without this, the app would wait for requests that still run.
+        System.quit(code.to_u32())
+        for w in move workers { w.join_ok() }
+    }
+    jobs.release()
+    done.release()
+    0
+}

@@ -1,0 +1,36 @@
+/// Building for Windows, on Windows.
+namespace onevein
+
+/// See `windows.c`.
+extern service Windows {
+    @target(os: "windows")
+    fn put_icon(path: [u8], pictures: [u8]) -> u32 = "onevein_put_icon"
+    @target(os: "windows")
+    fn together() = "onevein_together"
+}
+
+/// Makes a folder with everything the app needs, which can be copied to another computer.
+fn Project.build_windows(p: Project, kit: Kit) -> str needs { Windows, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let (out, name) = ("${kit.out()}/windows/${p.name}", "${p.name}.exe")
+    new_folder(out)?
+    let made = "build/.work/windows/$name"
+    let _ = blood([], kit.job(["desk.main", "-o", made.clone()]))?
+    let icon = icons("windows")?
+    let pictures = std.sys.Fs.read("$icon/pictures") catch { e => fail about(e) }
+    if !put_icon(made, pictures.view_of()) { fail Stop { message: "The icon could not be put in $made." } }
+    // Windows does not let anyone write over a program that runs, but it can have another name.
+    if is_there("$out/$name") {
+        std.sys.Fs.remove("$out/$name.old") catch { _ => () }
+        std.sys.Fs.rename("$out/$name", "$out/$name.old") catch { e => fail about(e) }
+    }
+    std.sys.Fs.rename(made, "$out/$name") catch { e => fail about(e) }
+    let _ = copy_assets(out)?
+    out
+}
+
+fn put_icon(program: str, pictures: [u8]) -> bool needs { Windows } {
+    if std.os.target() is .Windows { Windows.put_icon(std.bytes.of_str("$program\0").view_of(), pictures) == 1 } else { false }
+}
+
+/// Closes the app when this command ends. Other systems do that by themselves.
+fn together() needs { Windows } { if std.os.target() is .Windows { Windows.together() } }

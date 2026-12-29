@@ -1,0 +1,52 @@
+/// Building for Linux, on Linux.
+namespace onevein
+
+/// Blood draws with wgpu-native on Linux, and no Linux comes with it.
+const WGPU: str = "29.0.1.1"
+
+/// Makes a folder with everything the app needs, which can be copied to another computer.
+fn Project.build_linux(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let (out, name) = ("${kit.out()}/linux/${p.name}", p.short())
+    let clang = clang()?
+    new_folder("$out/lib")?
+    // The app looks for its libraries next to itself. Blood does not take a setting for that, so it gets a script in
+    // place of clang.
+    let cc = "${std.sys.Fs.resolve("build/.work/linux") catch { e => fail about(e) }}/cc"
+    write(cc, "#!/bin/sh\nexec '$clang' '-Wl,-rpath,$$ORIGIN/lib' \"$$@\"\n")?
+    call("chmod", ["+x", cc.clone()])?
+    let _ = blood(["BLOOD_CC=$cc"], kit.job(["desk.main", "-o", "$out/$name"]))?
+    // An app that still runs goes on with the old file. Writing over it would crash that app.
+    let library = "$out/lib/libwgpu_native.so"
+    std.sys.Fs.remove(library) catch { _ => () }
+    copy("/usr/local/lib/libwgpu_native.so", library)?
+    let _ = copy_assets(out)?
+    copy("${icons("linux")?}/icon.png", "$out/$name.png")?
+    write("$out/$name.desktop", "[Desktop Entry]\nType=Application\nName=${p.name}\nExec=\"$name\"\nIcon=$name\nTerminal=false\n")?
+    out
+}
+
+/// A clang that can build Blood's window, which has to be version 19 or newer. Without the packages the window needs,
+/// Blood would make an app that can not open one.
+fn clang() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
+    let check = "build/.work/linux/needs.c"
+    write(check, std.text.join(["#include <$h>\n" for h in ["wayland-client.h", "xkbcommon/xkbcommon.h", "xcb/xcb.h", "xcb/randr.h", "hb.h", "fontconfig/fontconfig.h", "ft2build.h"]], ""))?
+    let names: Vec<str> = if std.sys.Env.var("BLOOD_CC") is .Some(own) { [own] } else { ["clang", "clang-23", "clang-22", "clang-21", "clang-20", "clang-19"] }
+    let found = ""
+    for name in names {
+        let about = attempt(name, ["--version"]) catch { _ => continue }
+        if (numbers(about.stdout).get_cloned(0) ?? 0) < 19 { continue }
+        if works(name, ["-fsyntax-only", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", check.clone()]) { found = name.clone(); break }
+    }
+    if found.is_empty() {
+        fail Stop { message: "The Linux build needs clang 19 or newer and a few packages. On Ubuntu and Debian, get them with:
+  sudo apt install clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev
+Other systems have them under names like these." }
+    }
+    if !is_there("/usr/local/include/webgpu/wgpu.h") || !is_there("/usr/local/lib/libwgpu_native.so") {
+        let file = "wgpu-linux-${call("uname", ["-m"])?.trim()}-release.zip"
+        fail Stop { message: "The Linux build needs wgpu-native $WGPU, which draws the app. Get it with:
+  curl -LO https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$file
+  sudo unzip $file 'include/*' 'lib/*' -d /usr/local" }
+    }
+    found
+}

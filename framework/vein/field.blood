@@ -34,17 +34,17 @@ pub fn field<Msg>(
     mut v: ui.View<Msg>, env: Env, key: str, value: str, f: Field, send: |move str| -> Msg, move done: Option<Msg>,
 ) {
     let t = env.colours()
-    let mac = env.platform is .Mac
+    let small = env.platform.is_computer()
     let look = v.style(ui.Style {
         color: .Some(if value.len == 0 { t.muted } else { t.text })
         caret_ink: .Some(t.accent)
         bg: .Some(t.surface)
         border_w: 1.0
         border: .Some(t.border)
-        radius: if mac { 8.0 } else { 12.0 }
+        radius: if small { 8.0 } else { 12.0 }
         // The caret is as tall as the space this leaves.
         pad: ui.Insets.xy(SIDE, env.tall() / 4.0)
-        font: ui.Font.sized(if mac { 14.0 } else { 16.0 }, ui.FACE_REGULAR)
+        font: ui.Font.sized(if small { 14.0 } else { 16.0 }, ui.FACE_REGULAR)
     })
     let spec = ui.FieldSpec { h: .Fixed(env.tall()), style: look }
     let hint = if f.hint.len > 0 { f.hint } else { f.label }
