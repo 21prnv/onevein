@@ -99,6 +99,12 @@ fn Words.width(w: Words, text: [u8], size: f32, face: u32) -> f32 {
     sum
 }
 
+/// How tall `text` is up to the end of the line that byte `at` is on.
+pub fn Ruler.tall_until(b: Ruler, text: str, at: u64, font: ui.Font, limit: f32) -> f32 {
+    let bytes = std.bytes.of_str(text)
+    ui.engine.TextSystem.wrap(b, font, bytes, 0, word_end(bytes.view_of(), at).to_u32(), limit).h
+}
+
 impl ui.engine.TextSystem for Ruler {
     fn line(t: Ruler, font: ui.Font, bytes: Vec<u8>, at: u32, len: u32) -> ui.engine.GlyphMetrics {
         let (from, to) = span(bytes, at, len)

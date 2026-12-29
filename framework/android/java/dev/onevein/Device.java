@@ -15,9 +15,12 @@ import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.net.http.HttpResponseCache;
 import android.os.Build;
+import android.text.Layout;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.WindowInsetsController;
+import android.widget.EditText;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -135,6 +138,7 @@ final class Device {
             case "locate": Place.ask(activity, Integer.parseInt(text(parts, 1)), text(parts, 2).equals("spot")); break;
             case "discard": discard(text(parts, 1)); break;
             case "state": Live.leave(activity, parts.get(1)); break;
+            case "pen": pen(text(parts, 1), text(parts, 2), text(parts, 3), text(parts, 4), 60); break;
             case "note": Log.i("OneVein", text(parts, 1)); break;
             case "unwanted": wanted.remove(text(parts, 1)); break;
             default: break;
@@ -341,6 +345,34 @@ final class Device {
         WindowInsetsController bars = Build.VERSION.SDK_INT >= 30 ? activity.getWindow().getInsetsController() : null;
         int mask = Build.VERSION.SDK_INT >= 30 ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0;
         if (bars != null) bars.setSystemBarsAppearance(light ? mask : 0, mask);
+    }
+
+    /**
+     * Tells the app how tall the text is in the text box people type in, and where the line with the caret is.
+     * Before that, the caret goes to the place `x`, `y` in the text, if there is one. The text is `size` bytes long.
+     */
+    private static void pen(String field, String x, String y, String size, int tries) {
+        view.post(() -> {
+            View focus = activity.getCurrentFocus();
+            EditText box = focus instanceof EditText ? (EditText) focus : null;
+            Layout lines = box == null ? null : box.getLayout();
+            // A new box gets its text, the focus and a size one after the other in the frames that are on their way.
+            boolean ready = lines != null
+                && (x.isEmpty() || Integer.toString(box.getText().toString().getBytes(StandardCharsets.UTF_8).length).equals(size));
+            if (!ready) {
+                if (tries > 0) view.postOnAnimation(() -> pen(field, x, y, size, tries - 1));
+                return;
+            }
+            float point = activity.getResources().getDisplayMetrics().density;
+            if (!x.isEmpty()) box.setSelection(box.getOffsetForPosition(Float.parseFloat(x) * point, Float.parseFloat(y) * point));
+            int line = lines.getLineForOffset(Math.max(0, box.getSelectionEnd()));
+            int top = lines.getLineTop(line) - box.getScrollY(), bottom = lines.getLineBottom(line) - box.getScrollY();
+            tell("pen", field, sixteenths(lines.getHeight() / point), sixteenths(top / point), sixteenths(bottom / point));
+        });
+    }
+
+    private static String sixteenths(float points) {
+        return Integer.toString(Math.max(0, Math.round(points * 16)));
     }
 
     /** Sends a message to the app. Any thread may call it. */

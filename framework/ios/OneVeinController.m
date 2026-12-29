@@ -3,6 +3,7 @@
 // `vein.Touch` decides what is a tap, a scroll or a glide.
 #import "OneVeinController.h"
 #import "BloodApp.h"
+#import "../mac/box.h"
 #import "mac/ui_abi.h"
 #import <QuartzCore/CAMetalLayer.h>
 #ifdef ONEVEIN_LIVE
@@ -49,7 +50,7 @@ extern void onevein_look_changed(void);
 // Bit 3 (8) is reserved for host key-handled replies.
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 
-@interface BloodSurface : UIView <UITextFieldDelegate>
+@interface BloodSurface : UIView <UITextFieldDelegate, OneVeinHome>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) uint64_t field, mirrored;
 @property(nonatomic, copy) NSString *fieldText;
@@ -286,6 +287,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [_link invalidate];
     _link = nil;
     if (!self.window) { [self suspend:nil]; return; }
+    onevein_home = self;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _link.paused = YES;
     // Without this, iPhones with a 120 Hz screen draw 60 frames a second.
@@ -537,13 +539,20 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (!_finger || ![touches containsObject:_finger]) return;
     [self finger:Move];
     [self finger:Up];
+    [self letGo];
+}
+- (BOOL)held { return _finger != nil; }
+// What waited for the finger happens now, in an order that keeps the keyboard open if it can.
+- (void)letGo {
     _finger = nil;
+    onevein_box_take();
     [self syncKeyboard:NO];
+    onevein_box_leave();
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if (!_finger || (touches && ![touches containsObject:_finger])) return;
-    _finger = nil;
+    [self letGo];
     [self point:UI_EV_BLUR at:CGPointZero];
 }
 - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
@@ -588,8 +597,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
     UIKey *key = presses.anyObject.key;
     // In a field, Enter comes through `textFieldShouldReturn:`. Here it would overtake letters that were
-    // typed before it.
-    BOOL enter = key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter && !_input.isFirstResponder;
+    // typed before it. The text box for several lines passes its keys on, and starts a new line itself.
+    BOOL enter = key.keyCode == UIKeyboardHIDUsageKeyboardReturnOrEnter && !_input.isFirstResponder && !onevein_box_types();
     if (key && (key.keyCode == UIKeyboardHIDUsageKeyboardEscape || key.keyCode == UIKeyboardHIDUsageKeyboardTab || enter)) {
         int code = key.keyCode == UIKeyboardHIDUsageKeyboardEscape ? UI_KEY_ESCAPE :
             key.keyCode == UIKeyboardHIDUsageKeyboardTab ? UI_KEY_TAB : UI_KEY_ENTER;

@@ -39,6 +39,7 @@ fn run() -> u8 needs { ui.WindowHost, Device } {
             let _ = Device.next(mut news)
             h.model.env.hear(news.view_of())
             h.hang_pictures(sh.host_handle())
+            h.write(mut w, app.draw)
             w.invalidate()
         }
         if light != (h.model.env.theme() is .Light) {
@@ -75,8 +76,8 @@ fn route(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.e
 }
 
 fn send(mut h: host.Host, mut w: ui.Scene<app.Msg>, mut sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
-    h.before(ev, mut w)
-    let alive = ui.engine.route_event_step_with(mut sh, ev, mut w, mut h.model, app.draw, host.on)
+    let to = h.before(ev, mut w)
+    let alive = ui.engine.route_event_step_with(mut sh, to, mut w, mut h.model, app.draw, host.on)
     h.after(ev, w.wants_frame())
     alive
 }

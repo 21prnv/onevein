@@ -201,9 +201,10 @@ fn Env.learn(mut e: Env, id: u64, name: u64, row: f32, at: ui.ListAt, tall: [f32
     if new || s.offset != old { e.stir = true }
 }
 
-/// What `Env.reveal` looked at last: the field with the focus, how much is in it, and how tall the app is.
+/// What `Env.reveal` looked at last: the field with the focus, how much is in it, how tall the app is, and
+/// where the caret is in a field with several lines.
 @derive(Copy, Eq, Show)
-struct Sight { id: u64 = 0, size: u64 = 0, tall: f32 = 0.0 }
+struct Sight { id: u64 = 0, size: u64 = 0, tall: f32 = 0.0, pen: Pen = Pen {} }
 
 /// How much stays free around a field.
 const AROUND: f32 = 12.0
@@ -217,7 +218,7 @@ pub fn Env.reveal<Msg>(mut e: Env, w: ui.Scene<Msg>) {
     for f in w.slab.v.fields {
         if id.is_none() || f.id != id { continue }
         node = f.node.to_u64()
-        now = Sight { id: id.bits, size: f.value_len.to_u64(), tall: w.slab.v.vh }
+        now = Sight { id: id.bits, size: f.value_len.to_u64(), tall: w.slab.v.vh, pen: e.pen }
     }
     if now == e.sight { return }
     e.sight = now
@@ -239,6 +240,14 @@ fn list_of<Msg>(w: ui.Scene<Msg>, node: u64) -> Option<u64> {
 fn Env.show<Msg>(mut e: Env, w: ui.Scene<Msg>, node: u64) {
     let .Some(around) = list_of(w, node) else { return }
     let (at, list) = (w.slab.shown.laid[node], w.slab.shown.laid[around])
+    // A long text can be taller than the page, so there it is the line with the caret that has to be in sight.
+    // The device says where that is a little after the field got the focus.
+    let told = e.pen.bottom > e.pen.top && e.pen.id == w.slab.v.decl.id[node].bits
+    if !told && at.h > list.h { return }
+    if told && at.h > e.pen.bottom - e.pen.top {
+        let h = std.num.min(e.pen.bottom - e.pen.top + 2.0 * (SIDE - 4.0), at.h)
+        at = ui.Rect { y: at.y + std.num.min(e.pen.top, at.h - h), h, ..at }
+    }
     for i in 0..e.scrolls.len() {
         if e.scrolls[i].id != w.slab.v.decl.id[around].bits { continue }
         let above = at.y - AROUND - list.y
@@ -250,6 +259,32 @@ fn Env.show<Msg>(mut e: Env, w: ui.Scene<Msg>, node: u64) {
         e.scrolls[i].ends = false
         e.stir = true
     }
+}
+
+/// Moves the list around the field with several lines at `x`, `y` by `dy`, and returns whether it moved. Blood
+/// only tells the field about the wheel, so this is for the page around it. It is `None` if there is no such
+/// field.
+pub fn Env.roll<Msg>(mut e: Env, w: ui.Scene<Msg>, x: f32, y: f32, dy: f32) -> Option<bool> {
+    let f = field_at(w, x, y)?
+    if !(f.kind is .MultiLine) { return .None }
+    let around = list_of(w, f.node.to_u64())?
+    for i in 0..e.scrolls.len() {
+        if e.scrolls[i].id != w.slab.v.decl.id[around].bits { continue }
+        let was = e.scrolls[i]
+        e.scrolls[i].aim = .None
+        if dy != 0.0 { e.scrolls[i].ends = false; e.scrolls[i].move_by(dy, e.hold(), dy / e.frame) }
+        return .Some(e.scrolls[i] != was)
+    }
+    .None
+}
+
+/// The field at `x`, `y`.
+pub fn field_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<ui.engine.FieldBinding> {
+    for f in w.slab.v.fields {
+        let node = f.node.to_u64()
+        if node < w.slab.shown.presented.len() && ui.engine.clip_to(w.slab.shown.clip[node], w.slab.shown.presented[node]).contains(x, y) { return .Some(f) }
+    }
+    .None
 }
 
 /// The Tab key goes from one control to the next, but only knows the ones in sight. This scrolls the next one
