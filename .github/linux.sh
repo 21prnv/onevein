@@ -44,5 +44,5 @@ cd "$root/examples/tasks"; ../../bin/onevein run > "$root/shots/live.log" 2>&1 &
 sleep 14; w=$(xdotool search --onlyvisible --name '^Tasks$' | tail -1); click 200 84; type "oat"; shot "$root/shots/live-1"
 sed -i.old 's/Search tasks/Find a task/; s/"title", "Tasks"/"title", "My tasks"/' app/app.blood; diff app/app.blood.old app/app.blood; sleep 8
 w=$(xdotool search --onlyvisible --name '^Tasks$' | tail -1); shot "$root/shots/live-2"; mv app/app.blood.old app/app.blood
-kill $live; sleep 0.5; pgrep -a tasks; cd "$root/shots"
+kill $live; pkill -x tasks; cd "$root/shots"; grep -A3 "crash" live.log
 find ~/.local/share ~/.cache -path '*onevein*' -type f | head -20; cat "$RUNNER_TEMP/opened"; tail -n 5 ./*.log

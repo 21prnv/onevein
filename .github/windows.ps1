@@ -59,5 +59,15 @@ See Photos 6000; Shot photos; "memory $([int]($p.WorkingSet64 / 1MB)) MB"
 Click 200 400 3000; Click 215 381; "copied: $(Get-Clipboard)"; Shot photos-open; Click 30 28 1000
 Click 382 34 3000; Shot photos-dialog -all; Keys "$($root.Replace('/', '\'))\template\icon.png{ENTER}"; Nap 2500; Shot photos-picked
 Quit photos
+
+# Live changes: the app shows a new version of its code, and stays where it was. The app closes with the command.
+function Take { for ($i = 0; $i -lt 300; $i++) { $script:p = Get-Process Tasks -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1; if ($script:p) { break }; Nap 100 }; $script:w = $script:p.MainWindowHandle; [void][Win]::SetForegroundWindow($script:w); Nap 1000 }
+$live = Start-Process "$root/bin/onevein.exe" run -WorkingDirectory "$root/examples/tasks" -PassThru -RedirectStandardOutput shots/live.log -RedirectStandardError shots/live-errors.log
+Take; Click 200 84; Keys "oat"; Shot live-1
+$code = "$root/examples/tasks/app/app.blood"; $before = [IO.File]::ReadAllText($code)
+[IO.File]::WriteAllText($code, $before.Replace('Search tasks', 'Find a task').Replace('"title", "Tasks"', '"title", "My tasks"'))
+for ($i = 0; $i -lt 200 -and !(Select-String -Quiet Updated shots/live.log); $i++) { Nap 100 }
+Take; Shot live-2; [IO.File]::WriteAllText($code, $before)
+$live.Kill(); Nap 1000; "still open after the command ended: $(@(Get-Process Tasks -ErrorAction SilentlyContinue).Count)"
 Get-ChildItem -Recurse -File "$env:APPDATA/dev.onevein.*", "$env:LOCALAPPDATA/dev.onevein.*" | Select-Object -First 12 | ForEach-Object { "$($_.FullName) $($_.Length)" }
 Get-Content shots/*.log
