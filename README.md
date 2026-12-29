@@ -8,7 +8,7 @@ each platform, and one command to create, run and build.
 > **Early days.** Blood itself is pre-alpha, and OneVein is newer still. Try it and tell us what breaks, but
 > don't ship an app with it yet. [What is missing](#what-is-missing) is a long list.
 
-![The same app on Mac, web, iPhone and Android](docs/all-platforms.png)
+![The same app on Mac, Windows, Linux, web, iPhone and Android](docs/all-platforms.png)
 
 ## Set up
 
