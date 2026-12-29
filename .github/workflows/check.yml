@@ -15,6 +15,8 @@ concurrency:
 env:
   BLOOD: 0.0.25
   BLOOD_LINUX: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+  WGPU: 29.0.1.1
+  WGPU_LINUX: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
   BLOOD_WINDOWS: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
 
 jobs:
@@ -33,10 +35,13 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy clang-19 lld-19 curl unzip libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+          sudo apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libharfbuzz-dev libfontconfig-dev libfreetype-dev \
             xvfb xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core x11-utils
           echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
+          curl -fsSLo wgpu.zip "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-x86_64-release.zip"
+          echo "$WGPU_LINUX  wgpu.zip" | sha256sum -c
+          sudo unzip -q wgpu.zip 'include/*' 'lib/*' -d /usr/local && rm wgpu.zip
       - run: blood pkg fetch
       - run: blood build onevein.main -o bin/onevein
       - name: Test and build at the same time

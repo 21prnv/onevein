@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -22,7 +23,7 @@ enum {
     WRITEFUNCTION = 20011, HEADERFUNCTION = 20079,
     POSTFIELDSIZE_LARGE = 30120,
     RESPONSE_CODE = 0x200002,
-    HTTP_AND_HTTPS = 3, TIMED_OUT = 28,
+    HTTPS = 2, HTTP_AND_HTTPS = 3, TIMED_OUT = 28,
 };
 
 static struct {
@@ -89,7 +90,8 @@ void fetch(Job *j) {
 
     curl.set(line, URL, url);
     curl.set(line, PROTOCOLS, (long)HTTP_AND_HTTPS);
-    curl.set(line, REDIR_PROTOCOLS, (long)HTTP_AND_HTTPS);
+    // A server may send the app on to another address, but not to one that others can read along with.
+    curl.set(line, REDIR_PROTOCOLS, strncasecmp(url, "https:", 6) ? (long)HTTP_AND_HTTPS : (long)HTTPS);
     curl.set(line, FOLLOWLOCATION, 1L);
     curl.set(line, MAXREDIRS, 20L);
     curl.set(line, NOSIGNAL, 1L);

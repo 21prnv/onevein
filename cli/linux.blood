@@ -1,78 +1,49 @@
 /// Building for Linux, on Linux.
 namespace onevein
 
-/// Blood draws with wgpu-native on Linux, and no Linux comes with it. These are the sums of its files, so nothing else
-/// can end up in an app.
+/// Blood draws with wgpu-native on Linux, and no Linux comes with it.
 const WGPU: str = "29.0.1.1"
-const WGPU_SUMS: [(str, str); 2] = [
-    ("x86_64", "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a")
-    ("aarch64", "015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a")
-]
-
-const LINUX_NEEDS: str = "The Linux build needs a few packages. On Ubuntu and Debian, get them with:
-  sudo apt install clang-19 lld-19 curl unzip libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev
-Other systems have them under names like these."
 
 /// Makes a folder with everything the app needs, which can be copied to another computer.
-fn Project.build_linux(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+fn Project.build_linux(p: Project, kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let (out, name) = ("${kit.out()}/linux/${p.name}", p.short())
     let clang = clang()?
-    let gpu = wgpu()?
     new_folder("$out/lib")?
-    // Blood has no setting for more folders with headers and libraries, so it gets a script in place of clang. The app
-    // looks for its libraries next to itself.
-    let work = std.sys.Fs.resolve("build/.work/linux") catch { e => fail about(e) }
-    let cc = "$work/cc"
-    write(cc, "#!/bin/sh\nexec '$clang' -DUI_LINUX_HAS_WGPU=1 '-I$gpu/include' '-L$gpu/lib' '-Wl,-rpath,$$ORIGIN/lib' \"$$@\"\n")?
+    // The app looks for its libraries next to itself. Blood does not take a setting for that, so it gets a script in
+    // place of clang.
+    let cc = "${std.sys.Fs.resolve("build/.work/linux") catch { e => fail about(e) }}/cc"
+    write(cc, "#!/bin/sh\nexec '$clang' '-Wl,-rpath,$$ORIGIN/lib' \"$$@\"\n")?
     call("chmod", ["+x", cc.clone()])?
     let _ = blood(["BLOOD_CC=$cc"], kit.job(["desk.main", "-o", "$out/$name"]))?
-    copy("$gpu/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
+    copy("/usr/local/lib/libwgpu_native.so", "$out/lib/libwgpu_native.so")?
     let _ = copy_assets(out)?
     copy("${icons("linux")?}/icon.png", "$out/$name.png")?
     write("$out/$name.desktop", "[Desktop Entry]\nType=Application\nName=${p.name}\nExec=\"$name\"\nIcon=$name\nTerminal=false\n")?
     out
 }
 
-/// A clang that can build Blood's window, which has to be version 19 or newer.
+/// A clang that can build Blood's window, which has to be version 19 or newer. Without the packages the window needs,
+/// Blood would make an app that can not open one.
 fn clang() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
-    let names: Vec<str> = if std.sys.Env.var("BLOOD_CC") is .Some(own) { [own] } else { ["clang", "clang-23", "clang-22", "clang-21", "clang-20", "clang-19"] }
     let check = "build/.work/linux/needs.c"
-    let includes = std.text.join(["#include <$h>\n" for h in ["wayland-client.h", "xkbcommon/xkbcommon.h", "xcb/xcb.h", "xcb/randr.h", "hb.h", "fontconfig/fontconfig.h", "ft2build.h"]], "")
-    write(check, includes)?
+    write(check, std.text.join(["#include <$h>\n" for h in ["wayland-client.h", "xkbcommon/xkbcommon.h", "xcb/xcb.h", "xcb/randr.h", "hb.h", "fontconfig/fontconfig.h", "ft2build.h"]], ""))?
+    let names: Vec<str> = if std.sys.Env.var("BLOOD_CC") is .Some(own) { [own] } else { ["clang", "clang-23", "clang-22", "clang-21", "clang-20", "clang-19"] }
+    let found = ""
     for name in names {
         let about = attempt(name, ["--version"]) catch { _ => continue }
         if (numbers(about.stdout).get_cloned(0) ?? 0) < 19 { continue }
-        if works(name, ["-fsyntax-only", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", check.clone()]) { return name.clone() }
+        if works(name, ["-fsyntax-only", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", check.clone()]) { found = name.clone(); break }
     }
-    fail Stop { message: LINUX_NEEDS }
-}
-
-/// The folder with wgpu-native. The first build downloads it.
-fn wgpu() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
-    let kind = call("uname", ["-m"])?.trim().clone()
-    let store = "${user_home()}/.cache/onevein"
-    let folder = "$store/wgpu-native-$WGPU-$kind"
-    if is_there(folder) { return folder }
-    let sum = ""
-    for (name, s) in WGPU_SUMS { if name == kind { sum = s.clone() } }
-    if sum.is_empty() { fail Stop { message: "OneVein can not build for this processor ($kind). It can for x86_64 and aarch64." } }
-    say("Getting wgpu-native $WGPU, which draws apps on Linux (15 MB)...")
-    new_folder(store)?
-    let (file, new) = ("$folder.zip", "$folder.new")
-    let _ = call("curl", ["-fsSL", "-o", file.clone(), "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-$kind-release.zip"])?
-    let bytes = std.sys.Fs.read(file) catch { e => fail about(e) }
-    if hex(std.crypto.sha256(bytes.view_of())) != sum {
-        fail Stop { message: "$file is not the file that OneVein expects. Delete it and try again." }
+    if found.is_empty() {
+        fail Stop { message: "The Linux build needs clang 19 or newer and a few packages. On Ubuntu and Debian, get them with:
+  sudo apt install clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev
+Other systems have them under names like these." }
     }
-    empty_folder(new)?
-    let _ = call("unzip", ["-q", file.clone(), "-d", new.clone()])?
-    std.sys.Fs.rename(new, folder) catch { e => fail about(e) }
-    std.sys.Fs.remove(file) catch { _ => () }
-    folder
-}
-
-fn hex(bytes: [u8]) -> str {
-    let out: Vec<u8> = []
-    for b in bytes { out.push_hex(b.to_u64(), 2, .Lower) }
-    out.to_str() catch { _ => "" }
+    if !is_there("/usr/local/include/webgpu/wgpu.h") || !is_there("/usr/local/lib/libwgpu_native.so") {
+        let file = "wgpu-linux-${call("uname", ["-m"])?.trim()}-release.zip"
+        fail Stop { message: "The Linux build needs wgpu-native $WGPU, which draws the app. Get it with:
+  curl -LO https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$file
+  sudo unzip $file 'include/*' 'lib/*' -d /usr/local" }
+    }
+    found
 }
