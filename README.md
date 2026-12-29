@@ -376,7 +376,24 @@ These times are from the first version, on 28 December 2026. Android then drew 6
 1 million. In the first version, which had no tabs, search or themes, it was 27.
 
 The phones, the web and the Mac app ran on one Mac, and Linux and Windows on GitHub's computers, which draw without
-a graphics card. No real phone was tested, and nothing was compared with Flutter.
+a graphics card. No real phone was tested.
+
+### Next to Flutter
+
+The same Tasks app, written in both and measured in the same way on one Mac:
+
+| | OneVein | Flutter |
+| --- | --- | --- |
+| Mac app | 1.9 MB | 19.9 MB |
+| Mac: start to first frame | 132 ms | 187 ms |
+| Mac: memory after scrolling | 92 MB | 127 MB |
+| Mac: processor time for a frame | 1.1 ms | 2.4 ms |
+| Mac: graphics time for a frame | 2.2 ms | 0.4 ms |
+| Web: download, compressed | 554 KB | 2,334 KB |
+| Web: processor time for a frame | 6.6 ms | 6.2 ms |
+
+Both keep up with the screen while scrolling. OneVein is smaller and starts sooner, and Flutter
+is easier on the graphics card. Phones, Windows and Linux were not compared. [How it was measured](compare/README.md).
 
 ## What is missing
 
