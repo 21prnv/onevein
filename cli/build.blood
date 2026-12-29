@@ -232,7 +232,8 @@ fn code_ios(kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
 /// The same for Android, which always has the code in a library.
 fn code_android(kit: Kit) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Stop } {
     let path = "build/.work/android/apk/lib/arm64-v8a/libapp.so"
-    let _ = blood(["ANDROID_NDK_HOME=${ndk()?}"], kit.job(["android", "--emit", "cdylib", "--target", "android-arm64", "-o", path.clone()]))?
+    // Without a compiler of the user's own, Blood takes the one in the NDK.
+    let _ = blood(["ANDROID_NDK_HOME=${ndk()?}", "BLOOD_CC"], kit.job(["android", "--emit", "cdylib", "--target", "android-arm64", "-o", path.clone()]))?
     path
 }
 

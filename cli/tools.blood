@@ -93,12 +93,12 @@ fn attempt(program: str, args: Vec<str>, folder: str = "") -> std.sys.Output nee
 }
 
 /// Everything in this program's environment, with `settings` such as `BLOOD_CC=clang` in place of what has the
-/// same name.
+/// same name. Just a name leaves that one out.
 fn environment(settings: Vec<str>) -> Option<Vec<str>> needs { std.sys.Env } {
     if settings.len() == 0 { return .None }
     let all: Vec<str> = []
-    for (key, value) in std.sys.Env.vars() { if !settings.any(|s| s.starts_with("$key=")) { all.push("$key=$value") } }
-    for s in settings { all.push(s.clone()) }
+    for (key, value) in std.sys.Env.vars() { if !settings.any(|s| s == key || s.starts_with("$key=")) { all.push("$key=$value") } }
+    for s in settings { if s.contains("=") { all.push(s.clone()) } }
     .Some(all)
 }
 
