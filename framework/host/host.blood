@@ -205,11 +205,27 @@ pub fn Host.before(mut h: Host, ev: ui.engine.HostEvent, mut w: ui.Scene<app.Msg
     if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_MOVE { h.x = ev.a.to_f32() / 16.0; h.y = ev.b.to_f32() / 16.0 }
     if ev.kind == ui.engine.EV_DOWN { h.clicked = true }
     if ev.kind == ui.engine.EV_KEY { h.clicked = false }
+    if ev.kind == ui.engine.EV_A11Y_ACTION && ev.mods == ui.engine.A11Y_ACT_PRESS {
+        let id = pressed(w, ui.engine.a11y_event_id(ev)).bits
+        return ui.engine.HostEvent { a: (id & 0xFFFFFFFF).to_u32().to_i32(), b: (id >> 32).to_u32().to_i32(), ..ev }
+    }
     if ev.kind != ui.engine.EV_SCROLL { return ev }
     let .Some(moved) = h.model.env.roll(w, h.x, h.y, -ev.b.to_f32() / 16.0) else { return ev }
     if moved { w.invalidate() }
     // Blood still has to know that there was a scroll, so that the finger does not count as a tap.
     ui.engine.HostEvent { a: 0, b: 0, ..ev }
+}
+
+/// What people press with a screen reader when they press `id`. A text in a row or in a button counts for that.
+fn pressed(w: ui.Scene<app.Msg>, id: ui.Id) -> ui.Id {
+    let d = w.slab.v.decl
+    let at = d.find(id) ?? ui.NO_NODE
+    while at != ui.NO_NODE {
+        let around = d.id[at.to_u64()]
+        if w.control(around) is .Some(_) { return around }
+        at = d.parent[at.to_u64()]
+    }
+    id
 }
 
 /// Runs after `ev` was routed. `changed` is whether that changed the screen. A glide that has nothing

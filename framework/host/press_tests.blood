@@ -1,0 +1,31 @@
+namespace host
+
+priv struct Page {}
+
+priv fn page(_p: Page, mut v: ui.View<app.Msg>) {
+    v.row("row", ui.Box { h: .Fixed(50.0) }) { mut v =>
+        v.col("tick", ui.Box { w: .Fixed(40.0) }) { mut v => v.text("sign", "x", ui.StyleId.none()) }
+        v.on_click(.Vein(.Choose(1)))
+        v.text("name", "Buy milk", ui.StyleId.none())
+    }
+    v.on_click(.Vein(.Back))
+    v.text("alone", "Nothing to press", ui.StyleId.none())
+}
+
+test "a press of a screen reader on a text counts for what is around it" {
+    let h = start(.Mac, [])
+    let w = ui.Scene.new<app.Msg>(320.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(Page {}, mut sh, ui.OutlineText {}, page)
+    let row = ui.Id.root().child("row")
+    let tick = row.child("tick")
+    let alone = ui.Id.root().child("alone")
+    for (press, gets) in [(row, row), (row.child("name"), row), (tick, tick), (tick.child("sign"), tick), (alone, alone)] {
+        let ev = ui.engine.HostEvent {
+            kind: ui.engine.EV_A11Y_ACTION, mods: ui.engine.A11Y_ACT_PRESS
+            a: (press.bits & 0xFFFFFFFF).to_u32().to_i32(), b: (press.bits >> 32).to_u32().to_i32(), t_ns: 0
+        }
+        assert w.rect_of(press) is .Some(_)
+        assert ui.engine.a11y_event_id(h.before(ev, mut w)) == gets
+    }
+}
